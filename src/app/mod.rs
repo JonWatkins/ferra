@@ -14,6 +14,7 @@ mod normal;
 mod repeat;
 mod sources;
 mod terminal;
+mod watch_files;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -47,10 +48,6 @@ fn is_pointer_move(event: &Event) -> bool {
     matches!(event, Event::Mouse(m) if m.kind == event::MouseEventKind::Moved)
 }
 
-/// How often open files are checked for changes made by other programs,
-/// with `watch-files`.
-const WATCH_INTERVAL: Duration = Duration::from_secs(1);
-
 /// Keys collected while replaying, to act on as one when `<PasteEnd>`
 /// comes.
 enum ReplayedBlock {
@@ -80,6 +77,9 @@ pub struct App {
     hover_wait: Option<mouse_hover::HoverWait>,
     /// The pointer's moving changed what's shown (its hover went).
     hover_changed: bool,
+    /// Open files watched for changes made by other programs (see
+    /// `watch_files.rs`), once the event loop's started.
+    watching: Option<watch_files::Watching>,
     /// The keymap with the open popup's and the shown sidebar view's own
     /// keys, while they have some.
     popup_keymap: Option<Keymap>,
@@ -158,6 +158,7 @@ impl App {
             pointer_at: None,
             hover_wait: None,
             hover_changed: false,
+            watching: None,
             theme: config.theme,
             themes: themes::Themes::default(),
             user_theme: config.user_theme,
@@ -914,14 +915,13 @@ impl App {
         // From here on, the input's read on a thread (asking the terminal,
         // as above, can't be done after).
         let inbox = Inbox::start()?;
+        self.watch_files();
         let mut shape = None;
         // Mouse reporting follows the `mouse` option (`:set mouse` too).
         let mut mouse = false;
         let mut pointer = "default";
         // When a half-typed key sequence gives up waiting.
         let mut deadline: Option<Instant> = None;
-        // When open files are next checked for outside changes.
-        let mut next_watch = Instant::now() + WATCH_INTERVAL;
         // Drawn after input, and otherwise only when something changes (a
         // server's message, a background job's results): waking to check
         // for those doesn't redraw.
@@ -994,12 +994,11 @@ impl App {
             }
 
             // Wait for input, for a half-typed key sequence to time out, for
-            // the next check of open files, for a source that's waiting on
-            // time, or for a background thread to send something (it wakes
-            // the loop, see `inbox.rs`).
-            let watch = self.editor.options.watch_files.then_some(next_watch);
+            // a source that's waiting on time (checking open files is one),
+            // or for a background thread to send something (it wakes the
+            // loop, see `inbox.rs`).
             let hover_due = self.hover_due();
-            let due = [deadline, watch, hover_due, self.sources_due()]
+            let due = [deadline, hover_due, self.sources_due()]
                 .into_iter()
                 .flatten()
                 .min();
@@ -1019,11 +1018,6 @@ impl App {
                     }
                     if hover_due.is_some_and(|due| now >= due) {
                         self.show_pending_hover();
-                        redraw = true;
-                    }
-                    if watch.is_some_and(|due| now >= due) {
-                        self.check_files_while_idle();
-                        next_watch = Instant::now() + WATCH_INTERVAL;
                         redraw = true;
                     }
                     continue;
@@ -1164,30 +1158,40 @@ impl App {
         self.dispatch_events();
     }
 
-    /// With `watch-files`, the event loop's regular check of open files for
-    /// changes made by other programs: as on focus, unmodified buffers are
-    /// reloaded and others warned about. Only between commands in normal
-    /// mode, so a reload never lands mid-insert or mid-command. Public so
-    /// tests can trigger it.
-    pub fn check_files_while_idle(&mut self) {
+    /// With `watch-files`, checking open files for changes made by other
+    /// programs when one's heard (see `watch_files.rs`): as on focus,
+    /// unmodified buffers are reloaded and others warned about. Only between
+    /// commands in normal mode, so a reload never lands mid-insert or
+    /// mid-command. Public so tests can trigger it. Returns whether anything
+    /// shown may have changed.
+    pub fn check_files_while_idle(&mut self) -> bool {
+        if !self.editor.options.watch_files {
+            return false;
+        }
+        let mut changed = false;
+        if self.can_reload() {
+            self.editor.check_disk_changes();
+            self.dispatch_events();
+            changed = true;
+        }
+        // Files made or deleted outside ferra (by the agent, a command):
+        // the tree shows them.
+        changed |= self.editor.refresh_tree_if_changed();
+        changed
+    }
+
+    /// Whether a buffer reloading can't land in the middle of something:
+    /// the editor's resting between commands.
+    fn can_reload(&self) -> bool {
         // With VS Code's keys, insert mode is where the editor rests. Typing
         // in the agent's box or the terminal isn't in a buffer, so a reload
         // can't land mid-edit there (and that's when the agent or a command
         // changes files).
         let elsewhere = matches!(self.editor.mode(), Mode::Agent | Mode::Terminal);
-        let resting = self.is_idle()
+        self.is_idle()
             || ((self.editor.resting() || elsewhere)
                 && self.input.is_idle()
-                && self.replayed_block.is_none());
-        if self.editor.options.watch_files && resting {
-            self.editor.check_disk_changes();
-            self.dispatch_events();
-        }
-        // Files made or deleted outside ferra (by the agent, a command):
-        // the tree shows them.
-        if self.editor.options.watch_files {
-            self.editor.refresh_tree_if_changed();
-        }
+                && self.replayed_block.is_none())
     }
 
     /// Text pasted into the terminal (bracketed paste). It goes in exactly as

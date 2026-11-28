@@ -40,6 +40,7 @@ tree-sitter-typescript = { version = "0.23.2", optional = true }
 tree-sitter-yaml = "0.7.2"
 unicode-width = "0.2.3"
 vt100 = "0.18.1"
+notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
 
 [features]
 # The grammars that used to be built in, now language packs: ferra's own

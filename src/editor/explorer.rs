@@ -97,6 +97,11 @@ impl Explorer {
             .clone()
     }
 
+    /// The folders listed, whose contents are shown.
+    pub fn listed(&self) -> impl Iterator<Item = &Path> {
+        self.stamps.keys().map(PathBuf::as_path)
+    }
+
     /// Lists again the folders whose contents changed on disk since they
     /// were listed. Returns whether any had.
     pub fn refresh_if_changed(&mut self) -> bool {
@@ -597,6 +602,11 @@ fn modified(dir: &Path) -> Option<std::time::SystemTime> {
 }
 
 impl Editor {
+    /// The folders the file tree lists.
+    pub fn tree_folders(&self) -> impl Iterator<Item = &Path> {
+        self.explorer.iter().flat_map(Explorer::listed)
+    }
+
     /// The file tree, listed again where folders changed on disk. Returns
     /// whether any had.
     pub fn refresh_tree_if_changed(&mut self) -> bool {

@@ -178,6 +178,20 @@ impl Editor {
         Ok(())
     }
 
+    /// The folders where a change made by another program matters: those
+    /// holding a buffer's file, and those the file tree lists.
+    pub fn watched_folders(&self) -> std::collections::BTreeSet<PathBuf> {
+        let files = std::iter::once(&self.document)
+            .chain(&self.background)
+            .filter_map(|document| document.path())
+            .filter_map(|path| std::path::absolute(path).ok())
+            .filter_map(|path| path.parent().map(Path::to_path_buf));
+        let tree = self
+            .tree_folders()
+            .filter_map(|folder| std::path::absolute(folder).ok());
+        files.chain(tree).collect()
+    }
+
     /// Checks every buffer's file for changes made by other programs (when
     /// the terminal regains focus, and `:checktime`).
     pub fn check_disk_changes(&mut self) {
