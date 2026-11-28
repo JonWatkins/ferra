@@ -31,6 +31,11 @@ use crate::editor::{DocumentId, Editor};
 /// time for a server to start (`lsp/features.rs`'s 30s) and then answer.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(60);
 
+/// How often files settling are looked at: their diagnostics settling
+/// depends on what the servers say and when, so it's looked at, not
+/// worked out.
+pub const SETTLING_LOOK: Duration = Duration::from_millis(100);
+
 /// A tool call's answer: its text, or an error.
 pub type Answer = Result<String, String>;
 
@@ -95,6 +100,15 @@ impl<R> ToolCalls<R> {
                 None
             }
         }
+    }
+
+    /// When [`poll`](Self::poll) is next to be called by itself, as of
+    /// `now`: when a call's given up on, and soon while files settle.
+    /// (Answers come with a wake of their own.)
+    pub fn due(&self, now: Instant) -> Option<Instant> {
+        let given_up = self.asked.values().map(|a| a.started + ANSWER_WAIT).min();
+        let settling = (!self.settling.is_empty()).then(|| now + SETTLING_LOOK);
+        [given_up, settling].into_iter().flatten().min()
     }
 
     /// The answers ready at `now`: the language servers' (those that

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::mpsc::Sender;
+use crate::wake::Sender;
 use std::thread;
 
 use serde_json::{Value, json};

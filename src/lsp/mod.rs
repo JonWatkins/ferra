@@ -33,7 +33,9 @@
 //!   closed. Server requests are answered: `workspace/configuration` with each
 //!   `section` of the settings (`{}` where there's none: the vscode servers
 //!   ignore `null`), `workspace/workspaceFolders` with the root, anything else
-//!   with `null`. The event loop checks every 30 ms while a server runs, but
+//!   with `null`. A server's messages wake the event loop (its channel is a
+//!   `crate::wake` one), and `Lsp::due` says when it's next to look by
+//!   itself (the cursor or the text still for long enough to ask about); it
 //!   only redraws when `update` says something happened (a message handled, a
 //!   request sent, a server's state changed), or after input. On quit,
 //!   `shutdown` then `exit`, waiting up to 300 ms before the processes are
@@ -59,7 +61,9 @@ pub use client::{ProcessSpawner, Spawner, State, Streams, find_program};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::Receiver;
+
+use crate::wake::{Sender, channel};
 
 use serde_json::{Value, json};
 
@@ -126,6 +130,11 @@ pub struct Lsp {
     /// still a moment).
     hints_asked: Option<(HintsAt, (usize, usize))>,
     hints_seen: Option<(HintsAt, std::time::Instant)>,
+    /// When the resting cursor and the inlay hints are next to be looked
+    /// at, while they wait for the cursor or the text to be still (set
+    /// each update, see [`Lsp::due`]).
+    resting_due: Option<std::time::Instant>,
+    hints_due: Option<std::time::Instant>,
 }
 
 impl Default for Lsp {
@@ -150,6 +159,8 @@ impl Default for Lsp {
             diagnostics_received: HashMap::new(),
             hints_asked: None,
             hints_seen: None,
+            resting_due: None,
+            hints_due: None,
         }
     }
 }
@@ -201,12 +212,23 @@ impl Lsp {
         self.enabled = true;
     }
 
-    /// Whether any server is running, so the event loop should keep
-    /// checking for their messages.
-    pub fn active(&self) -> bool {
-        self.clients
+    /// When the language servers are next to be updated by themselves:
+    /// the cursor or the text still for long enough to ask about, or the
+    /// agent's request for a starting server given up on. What servers
+    /// send wakes the loop by itself.
+    pub fn due(&self) -> Option<std::time::Instant> {
+        if !self.enabled {
+            return None;
+        }
+        let given_up = self
+            .waiting
             .iter()
-            .any(|c| !matches!(c.state, State::Stopped(_)))
+            .map(|(_, since)| *since + features::START_WAIT)
+            .min();
+        [given_up, self.resting_due, self.hints_due]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Handles what servers sent, then starts servers for newly opened
@@ -218,6 +240,7 @@ impl Lsp {
         if !self.enabled || !editor.options.lsp {
             // No servers to tell of moves.
             editor.take_moved_paths();
+            (self.resting_due, self.hints_due) = (None, None);
             return false;
         }
         let handled = self.receive(editor);
@@ -269,6 +292,7 @@ impl Lsp {
     /// with the edits.
     fn ask_for_inlay_hints(&mut self, editor: &mut Editor) {
         const STILL: std::time::Duration = std::time::Duration::from_millis(300);
+        self.hints_due = None;
         if !editor.options.inlay_hints {
             // Asked afresh when they're turned on again.
             self.hints_asked = None;
@@ -305,6 +329,9 @@ impl Lsp {
                 let end = editor.document.buffer().line_count() - 1;
                 let (first, last) = (top.saturating_sub(screen), (bottom + screen).min(end));
                 let query = crate::editor::lsp::LspQuery::InlayHint { first, last };
+                if ready && since.elapsed() < STILL {
+                    self.hints_due = Some(since + STILL);
+                }
                 if since.elapsed() >= STILL
                     && ready
                     && editor.ask_lsp(query).is_ok()
@@ -314,7 +341,11 @@ impl Lsp {
                     self.hints_asked = Some((here, (first, last)));
                 }
             }
-            _ => self.hints_seen = Some((here, std::time::Instant::now())),
+            _ => {
+                let now = std::time::Instant::now();
+                self.hints_seen = Some((here, now));
+                self.hints_due = Some(now + STILL);
+            }
         }
     }
 
@@ -324,6 +355,7 @@ impl Lsp {
     /// again when diagnostics arrive).
     fn ask_about_resting_cursor(&mut self, editor: &mut Editor) {
         const REST: std::time::Duration = std::time::Duration::from_millis(150);
+        self.resting_due = None;
         let highlights =
             editor.options.highlight_references && editor.mode() == crate::editor::Mode::Normal;
         let actions = editor.options.code_action_sign && editor.resting();
@@ -339,18 +371,21 @@ impl Lsp {
         let resting = match &mut self.resting {
             Some(r) if (r.document, r.at, r.edit_seq) == (document, at, edit_seq) => r,
             _ => {
+                let since = std::time::Instant::now();
                 self.resting = Some(Resting {
                     document,
                     at,
                     edit_seq,
-                    since: std::time::Instant::now(),
+                    since,
                     highlights_asked: false,
                     actions_asked: None,
                 });
+                self.resting_due = Some(since + REST);
                 return;
             }
         };
         if resting.since.elapsed() < REST {
+            self.resting_due = Some(resting.since + REST);
             return;
         }
         let quietly = |editor: &mut Editor| {

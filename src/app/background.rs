@@ -1,8 +1,7 @@
 //! Work done off the UI thread, reporting back through a channel.
 //!
-//! A job runs on its own thread and sends [`Update`]s; the event loop drains
-//! them between keys (it polls rather than blocks while a job is running)
-//! and applies them to the editor. Today the only job is the file picker's
+//! A job runs on its own thread and sends [`Update`]s through a channel that
+//! wakes the event loop (`crate::wake`), which applies them to the editor. Today the only job is the file picker's
 //! listing, which streams files into the open picker so a large tree never
 //! freezes the editor. Later jobs (language servers, a terminal) can send
 //! their own kinds of update the same way.
@@ -10,8 +9,7 @@
 //! The listing runs in the background. The `file_picker` command opens an empty
 //! picker marked as loading a job number and leaves a `FileListRequest`; the
 //! app (`app/background.rs`) walks the tree on a thread that sends batches of a
-//! few hundred paths through a channel. The event loop polls for them every 30
-//! ms while a job runs (and blocks on input as usual otherwise), and
+//! few hundred paths through a channel. Each batch wakes the event loop, and
 //! `Picker::extend` matches only the new items against the query and keeps the
 //! highlighted item. Updates for a job whose picker has gone are dropped, and
 //! closing the picker sets a flag the walker checks, so it stops.
@@ -19,7 +17,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::Receiver;
 use std::thread;
 
 use super::App;
@@ -27,6 +25,7 @@ use crate::editor::picker::PickerItem;
 use crate::editor::{FileListRequest, Message, PackageJob, PackageRequest};
 use crate::files;
 use crate::plugins::packages::{self, Checked, Installed};
+use crate::wake::{Sender, channel};
 
 /// What a background job reports.
 pub(super) enum Update {
@@ -99,8 +98,7 @@ impl Default for Background {
 }
 
 impl Background {
-    /// Whether any job is still running, so the event loop should keep
-    /// checking for updates.
+    /// Whether any job is still running.
     pub(super) fn busy(&self) -> bool {
         self.running > 0
     }

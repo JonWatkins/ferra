@@ -66,13 +66,16 @@ Running a program over lines of text through the shell, as Vim's `:{range}!`, wa
 **outbox** (`src/outbox.rs`):
 Writing to another program (a server, an agent) on a thread of its own, so a slow reader never blocks the editor.
 
+**wake** (`src/wake.rs`):
+Waking the event loop from another thread. A job reporting to the loop sends through `wake::channel()`, whose sender wakes it after each send; wakes are coalesced until the loop calls `woken`. Knows nothing of the terminal: the app installs how it's woken ([ADR 0010](adr/0010-the-loop-sleeps-until-woken.md)).
+
 ## The top
 
 **ui** (`src/ui/`):
 Drawing, with ratatui: each piece of the screen is a widget reading `&Editor` (windows and `editor_view/`, status line, sidebar, panel, popups, pickers, the git view, the agent sidebar). As it draws, each widget records the regions it drew in a `ScreenMap` (`screen_map.rs`), in paint order, each with a `Target` saying what it is; `ui::draw` returns it. Interface: `ScreenMap::at(cell)`, what's on top there, and `Target::pointer`.
 
 **app** (`src/app/`):
-Owns everything and runs the event loop: keys and their timeouts, the mouse (`mouse.rs`: every event matches on the `Target` at its cell, so clicks, the wheel and the pointer agree), recording for `.` and macros (`repeat.rs`, `macros.rs`), `:normal`, background jobs (`background.rs`), the session, crash handling, and the background sources (`sources.rs`: one table of background jobs, the terminal, git's jobs, `Lsp` and `Agents`, each saying whether it's busy and taking in what arrived). Interface for tests: `App::update`, every source until nothing changes. The only module that sees everything.
+Owns everything and runs the event loop: keys and their timeouts, the mouse (`mouse.rs`: every event matches on the `Target` at its cell, so clicks, the wheel and the pointer agree), recording for `.` and macros (`repeat.rs`, `macros.rs`), `:normal`, background jobs (`background.rs`), the session, crash handling, and the background sources (`sources.rs`: one table of background jobs, the terminal, git's jobs, `Lsp` and `Agents`, each saying when it's next due and taking in what arrived), and what the loop waits on (`inbox.rs`: input read on a thread and the wakes, through one channel; [ADR 0010](adr/0010-the-loop-sleeps-until-woken.md)). Interface for tests: `App::update`, every source until nothing changes. The only module that sees everything.
 
 **main, cli, log** (`src/main.rs`, `src/cli.rs`, `src/log.rs`):
 Start-up and command-line arguments, and the log file (`:log`).

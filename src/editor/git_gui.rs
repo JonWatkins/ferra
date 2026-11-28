@@ -110,7 +110,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 
 use super::{Document, DocumentId, Editor, GitRow, Message, Mode};
 use crate::core::Position;
@@ -412,7 +412,7 @@ enum Load {
 
 /// Runs `read` on a thread, its output parsed as a diff.
 fn spawn_diff(read: impl FnOnce() -> String + Send + 'static) -> Receiver<Diff> {
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = crate::wake::channel();
     std::thread::spawn(move || {
         let _ = sender.send(Diff::parse(&read()));
     });

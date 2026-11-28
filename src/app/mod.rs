@@ -3,6 +3,7 @@
 
 mod background;
 pub mod crash;
+mod inbox;
 mod session;
 mod themes;
 pub use session::default_dir as session_dir;
@@ -20,6 +21,7 @@ use std::time::{Duration, Instant};
 use repeat::{ChangeRecorder, EditStamp};
 
 use crossterm::event::{self, Event};
+use inbox::{Arrival, Inbox};
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::clipboard::{self, Clipboard};
@@ -40,14 +42,10 @@ const MAX_KEYS_PER_FRAME: usize = 256;
 /// Drawing panicking this many times running ends the editor.
 const MAX_DRAW_FAILURES: u32 = 3;
 
-/// How often the event loop checks for background results while a job is
-/// running (it blocks on input when nothing is).
 /// The pointer moving with no button held (which only changes its shape).
 fn is_pointer_move(event: &Event) -> bool {
     matches!(event, Event::Mouse(m) if m.kind == event::MouseEventKind::Moved)
 }
-
-const BACKGROUND_POLL: Duration = Duration::from_millis(30);
 
 /// How often open files are checked for changes made by other programs,
 /// with `watch-files`.
@@ -913,6 +911,9 @@ impl App {
         // A terminal that doesn't answer is used the old way.
         let enhanced_keys = self.editor.options.kitty_keyboard
             && terminal::enable_keyboard_enhancement().unwrap_or(false);
+        // From here on, the input's read on a thread (asking the terminal,
+        // as above, can't be done after).
+        let inbox = Inbox::start()?;
         let mut shape = None;
         // Mouse reporting follows the `mouse` option (`:set mouse` too).
         let mut mouse = false;
@@ -993,63 +994,60 @@ impl App {
             }
 
             // Wait for input, for a half-typed key sequence to time out, for
-            // the next check of open files, or (while a background job runs)
-            // for its results.
+            // the next check of open files, for a source that's waiting on
+            // time, or for a background thread to send something (it wakes
+            // the loop, see `inbox.rs`).
             let watch = self.editor.options.watch_files.then_some(next_watch);
             let hover_due = self.hover_due();
-            let due = [deadline, watch, hover_due].into_iter().flatten().min();
-            // What's busy sends on its own threads, so keep looking while
-            // any source is.
-            let busy = self.sources_busy();
-            let wait = match (due, busy) {
-                (Some(due), busy) => {
-                    let left = due.saturating_duration_since(Instant::now());
-                    Some(if busy {
-                        left.min(BACKGROUND_POLL)
-                    } else {
-                        left
-                    })
+            let due = [deadline, watch, hover_due, self.sources_due()]
+                .into_iter()
+                .flatten()
+                .min();
+            let wait = due.map(|due| due.saturating_duration_since(Instant::now()));
+            let event = match inbox.next(wait) {
+                Some(Arrival::Input(event)) => event,
+                Some(Arrival::Failed(error)) => return Err(error),
+                // Timed out, or woken: what's due is done, and what the
+                // sources have is taken in at the top. (Checked when woken
+                // too, so a busy shell can't hold the timers off.)
+                None | Some(Arrival::Wake) => {
+                    let now = Instant::now();
+                    if deadline.is_some_and(|due| now >= due) {
+                        self.handle_key_timeout();
+                        deadline = None;
+                        redraw = true;
+                    }
+                    if hover_due.is_some_and(|due| now >= due) {
+                        self.show_pending_hover();
+                        redraw = true;
+                    }
+                    if watch.is_some_and(|due| now >= due) {
+                        self.check_files_while_idle();
+                        next_watch = Instant::now() + WATCH_INTERVAL;
+                        redraw = true;
+                    }
+                    continue;
                 }
-                (None, true) => Some(BACKGROUND_POLL),
-                (None, false) => None,
             };
-            let input_ready = match wait {
-                Some(wait) => event::poll(wait)?,
-                None => true,
-            };
-            if !input_ready {
-                if deadline.is_some_and(|due| Instant::now() >= due) {
-                    self.handle_key_timeout();
-                    deadline = None;
-                    redraw = true;
-                }
-                if hover_due.is_some_and(|due| Instant::now() >= due) {
-                    self.show_pending_hover();
-                    redraw = true;
-                }
-                if watch.is_some_and(|due| Instant::now() >= due) {
-                    self.check_files_while_idle();
-                    next_watch = Instant::now() + WATCH_INTERVAL;
-                    redraw = true;
-                }
-                continue;
-            }
             // Handle every key that's already waiting before drawing again,
             // so a burst of input (fast typing, key repeat, a paste) costs
             // one redraw and one re-highlight rather than one per key. The
             // pointer moving only changes its shape: no redraw for that.
-            let event = event::read()?;
             redraw = !is_pointer_move(&event);
             self.handle_event_caught(event);
             let mut handled = 1;
-            while handled < MAX_KEYS_PER_FRAME
-                && !self.should_quit()
-                && event::poll(Duration::ZERO)?
-            {
-                let event = event::read()?;
-                redraw |= !is_pointer_move(&event);
-                self.handle_event_caught(event);
-                handled += 1;
+            while handled < MAX_KEYS_PER_FRAME && !self.should_quit() {
+                match inbox.try_next() {
+                    Some(Arrival::Input(event)) => {
+                        redraw |= !is_pointer_move(&event);
+                        self.handle_event_caught(event);
+                        handled += 1;
+                    }
+                    // Taken in at the top, after these keys.
+                    Some(Arrival::Wake) => {}
+                    Some(Arrival::Failed(error)) => return Err(error),
+                    None => break,
+                }
             }
             redraw |= std::mem::take(&mut self.hover_changed);
             deadline = self.key_deadline();

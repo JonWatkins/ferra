@@ -72,8 +72,11 @@ pub fn spinner_frame() -> usize {
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    (millis / 100) as usize % SPINNER.len()
+    (millis / SPINNER_FRAME.as_millis()) as usize % SPINNER.len()
 }
+
+/// How long the spinner shows each frame.
+pub const SPINNER_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// A row of styled cells.
 type Row = Vec<(char, Style)>;

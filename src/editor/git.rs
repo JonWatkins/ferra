@@ -821,7 +821,7 @@ impl Editor {
                         .map(|p| p.to_path_buf())
                         .expect("checked");
                     let text = self.document.buffer().text();
-                    let (sender, receiver) = std::sync::mpsc::channel();
+                    let (sender, receiver) = crate::wake::channel();
                     std::thread::spawn(move || {
                         let _ = sender.send(git::blame_line(&path, here.1, &text));
                     });
@@ -834,14 +834,16 @@ impl Editor {
         changed
     }
 
-    /// Whether blame is waiting on time or on git (so the event loop keeps
-    /// checking, rather than sleeping until a key).
-    pub fn git_blame_waiting(&self) -> bool {
-        self.git.blame_job.is_some()
-            || self
-                .git
-                .blame_seen
-                .is_some_and(|(at, _)| self.git.blame_asked != Some(at))
+    /// When blame's next to be looked at, while it waits for the cursor
+    /// to rest (git's answer wakes the loop by itself).
+    pub fn git_blame_due(&self) -> Option<std::time::Instant> {
+        if self.git.blame_job.is_some() {
+            return None;
+        }
+        self.git
+            .blame_seen
+            .filter(|(at, _)| self.git.blame_asked != Some(*at))
+            .map(|(_, since)| since + BLAME_REST)
     }
 
     /// `f` `p` `P`: fetches, pulls or pushes in the background.

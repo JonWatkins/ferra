@@ -41,8 +41,9 @@
 //! use them (`Keymap::uses`), so binding `<C-i>` in normal mode is how to have
 //! it apart from Tab there.
 //!
-//! And when a key sequence is left half typed, the event loop polls with a
-//! deadline (`editor.key-timeout`, from the last key) instead of blocking. When
+//! And when a key sequence is left half typed, the event loop waits with a
+//! deadline (`editor.key-timeout`, from the last key) rather than for input
+//! alone. When
 //! it passes, `InputHandler::timeout` settles the sequence: keys bound on their
 //! own (`g` alongside `gg`) run (`Keymap::command_at`); in insert and command
 //! mode the first key is typed as text and the rest looked up again; otherwise

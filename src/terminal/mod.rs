@@ -10,7 +10,7 @@
 //!
 //! `terminal/` runs a shell in a pseudo-terminal (`portable-pty`). A thread
 //! reads its output into a channel; `Terminal::update`, called by the event loop
-//! (which polls while a shell runs, as it does for language servers), feeds it
+//! (the channel wakes it when output comes, see `crate::wake`), feeds it
 //! to a `vt100` parser, whose screen the panel draws. The parser's callbacks
 //! answer the queries programs wait on (`ESC [ 6 n`, the device attributes) and
 //! take the window title, and note the bell (`take_bell`). The cursor shape a
@@ -37,7 +37,9 @@ use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::num::NonZeroU16;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use crate::wake::channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
