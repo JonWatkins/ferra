@@ -13,14 +13,14 @@
 //!   against the stamp it last read or wrote (`Changed`, `Deleted`).
 //!   `Editor::check_disk_changes` runs on `FocusGained` (the app turns on
 //!   terminal focus reporting) and `:checktime`, and `switch_to` checks the
-//!   buffer it switches to. With `watch-files` (on by default), the event loop
-//!   also wakes once a second (`WATCH_INTERVAL`, one more deadline beside the
-//!   key timeout's) and runs it through `App::check_files_while_idle`, which
-//!   does nothing unless the app is idle (normal mode, no keys pending), so a
-//!   reload never lands mid-insert or under a pending operator. That's a `stat`
-//!   per open file a second, rather than OS file-change notifications, which
-//!   need a dependency and per-platform care (and miss changes on some network
-//!   filesystems). An unmodified buffer reloads with
+//!   buffer it switches to. With `watch-files` (on by default), the folders
+//!   holding open files are watched with the system's notifications
+//!   (`files::FolderWatch`), and a change heard there runs it through
+//!   `App::check_files_while_idle` (see `app/watch_files.rs`), which does
+//!   nothing unless the app is idle (normal mode, no keys pending), so a
+//!   reload never lands mid-insert or under a pending operator. While a folder
+//!   can't be watched, the files are looked at once a second instead. An
+//!   unmodified buffer reloads with
 //!   `Document::reload_in_place`, which replaces only the part of the text
 //!   between the common prefix and suffix, as one undo step, so the cursor and
 //!   marks outside it stay put and `u` undoes it. `:e!` uses the same reload. A

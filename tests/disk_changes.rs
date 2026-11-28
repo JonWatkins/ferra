@@ -267,3 +267,67 @@ fn watching_can_be_turned_off() {
     app.handle_focus_gained();
     assert_eq!(text(&app), "two", "focus still checks");
 }
+
+/// Updates the app (as the event loop does each time it's woken) until
+/// `done`, for up to a few seconds. Whether it got there.
+fn update_until(app: &mut App, done: impl Fn(&App) -> bool) -> bool {
+    update_for(app, Duration::from_secs(5), done)
+}
+
+fn update_for(app: &mut App, wait: Duration, done: impl Fn(&App) -> bool) -> bool {
+    let until = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < until {
+        app.update();
+        if done(app) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn the_system_says_when_an_open_file_changes() {
+    let (_dir, path, mut app) = setup("one\n");
+    app.watch_files();
+    app.update();
+    change_externally(&path, "two\n", 5);
+    assert!(update_until(&mut app, |app| text(app) == "two"), "reloaded");
+    // And again: the folder's still watched after a reload.
+    change_externally(&path, "three\n", 10);
+    assert!(
+        update_until(&mut app, |app| text(app) == "three"),
+        "reloaded again"
+    );
+}
+
+#[test]
+fn a_change_heard_mid_insert_lands_after_it() {
+    let (_dir, path, mut app) = setup("one\n");
+    app.watch_files();
+    app.update();
+    keys(&mut app, "i");
+    change_externally(&path, "two\n", 5);
+    assert!(
+        !update_for(&mut app, Duration::from_millis(500), |app| text(app)
+            != "one"),
+        "not in the middle of inserting"
+    );
+    keys(&mut app, "<Esc>");
+    app.update();
+    assert_eq!(text(&app), "two", "as soon as it's over");
+}
+
+#[test]
+fn a_file_opened_later_is_watched_too() {
+    let (dir, _path, mut app) = setup("one\n");
+    app.watch_files();
+    app.update();
+    let other = dir.path().join("sub").join("other.txt");
+    fs::create_dir(other.parent().unwrap()).unwrap();
+    fs::write(&other, "a\n").unwrap();
+    app.open(&other);
+    app.update();
+    change_externally(&other, "b\n", 5);
+    assert!(update_until(&mut app, |app| text(app) == "b"));
+}

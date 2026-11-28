@@ -24,6 +24,7 @@ mod launch;
 mod stamp;
 mod trash;
 mod walk;
+mod watch;
 
 pub use complete::{complete_path, complete_path_in};
 pub use error::FileError;
@@ -32,6 +33,7 @@ pub use launch::open_externally;
 pub use stamp::{FileStamp, Recheck, recheck, stamp};
 pub use trash::{reveal, trash};
 pub use walk::{DirEntry, FileList, WalkOptions, list_dir, list_files, walk_files};
+pub use watch::FolderWatch;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};

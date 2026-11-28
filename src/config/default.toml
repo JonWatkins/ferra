@@ -225,9 +225,9 @@ inlay-hints = true
 # rested a moment. Off: one fewer request each time the cursor stops.
 code-action-sign = false
 # Check open files for changes made by other programs (a formatter, git, a
-# tool editing alongside you) every second while you're idle in normal mode,
-# not only when the terminal regains focus. Unmodified buffers reload (u
-# brings back what was there); modified ones get a warning.
+# tool editing alongside you) as the system reports them, while you're idle
+# in normal mode, not only when the terminal regains focus. Unmodified
+# buffers reload (u brings back what was there); modified ones get a warning.
 watch-files = true
 
 # What the active window's status line shows, left, center and right.

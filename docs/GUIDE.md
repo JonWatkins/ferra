@@ -1144,9 +1144,11 @@ the encoding can't hold stops the save with a message (convert with
 `:fenc utf-8`), so nothing is silently replaced.
 
 When another program changes an open file (git, a formatter, a tool
-editing alongside you), the editor notices within a second while you're
-idle in normal mode, and also when its terminal comes back into focus or
-you switch to that buffer. A buffer without unsaved changes reloads itself,
+editing alongside you), the editor hears about it from the system and
+checks it straight away if you're idle in normal mode (otherwise as soon as
+you are), and also when its terminal comes back into focus or you switch to
+that buffer. On a network filesystem the system may not say, so focus and
+switching buffers are what notice there. A buffer without unsaved changes reloads itself,
 keeping the cursor and marks (`u` undoes the reload). One with unsaved
 changes keeps them and warns you: `:e!` loads the new version, `:w!` keeps
 yours. `watch-files = false` leaves it to focus, buffer switches and

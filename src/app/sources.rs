@@ -1,5 +1,6 @@
 //! What the event loop takes in besides input: background jobs, the
-//! terminal panel's shell, git's jobs, language servers and agents, each
+//! terminal panel's shell, git's jobs, files changed by other programs,
+//! language servers and agents, each
 //! a [`Source`] in one table ([`SOURCES`]).
 //!
 //! The loop sleeps until input comes, a source's thread sends something
@@ -17,6 +18,10 @@
 //! A source due in the past is looked at again after [`OVERDUE_WAIT`],
 //! not straight away: one that stays overdue (waiting on time and on
 //! something else) costs a look now and then, never a spinning loop.
+//!
+//! Files changed by other programs are a source too: the system's
+//! notifications wake the loop, and the check is due a moment later (see
+//! `watch_files.rs`).
 //!
 //! One entry isn't input at all: the file tree following the active buffer
 //! is in the table so it catches every switch, however made, before the
@@ -121,6 +126,11 @@ pub static SOURCES: &[Source] = &[
         name: "the language servers",
         due: |app| app.lsp.borrow().due(),
         update: App::update_lsp,
+    },
+    Source {
+        name: "files changed by other programs",
+        due: App::watch_due,
+        update: App::update_watch,
     },
     Source {
         name: "the file tree following the buffer",
@@ -266,12 +276,17 @@ mod tests {
             },
             Source {
                 name: "soon",
-                due: |w: &World| Some(Instant::now() + Duration::from_secs(if w.asked { 1 } else { 60 })),
+                due: |w: &World| {
+                    Some(Instant::now() + Duration::from_secs(if w.asked { 1 } else { 60 }))
+                },
                 update: agent,
             },
         ];
         let mut world = World::default();
-        assert!(next_due(&world, &sources[..1], now).is_none(), "nothing waits on time");
+        assert!(
+            next_due(&world, &sources[..1], now).is_none(),
+            "nothing waits on time"
+        );
         world.asked = true;
         let due = next_due(&world, &sources, now).unwrap();
         assert!(due > at(500) && due < at(5000), "the soonest");
