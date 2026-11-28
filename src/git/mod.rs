@@ -349,7 +349,7 @@ pub fn start_remote(
     branch: Option<(String, bool)>,
 ) -> std::sync::mpsc::Receiver<RemoteUpdate> {
     use std::io::Read as _;
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let (sender, receiver) = crate::wake::channel();
     let mut args: Vec<String> = match op {
         RemoteOp::Fetch => vec!["fetch".into(), "--all".into(), "--prune".into()],
         RemoteOp::Pull => vec!["pull".into(), "--no-edit".into()],

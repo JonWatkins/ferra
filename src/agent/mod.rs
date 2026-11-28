@@ -18,7 +18,9 @@ use std::collections::HashMap;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::Receiver;
+
+use crate::wake::channel;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -236,6 +238,11 @@ impl Agents {
     /// messages).
     pub fn running(&self) -> bool {
         self.client.is_some()
+    }
+
+    /// When the tool calls are next to be looked at (see `ToolCalls::due`).
+    pub fn due(&self) -> Option<Instant> {
+        self.calls.due(Instant::now())
     }
 
     /// Sends what the editor wants sent, and hands it what the agent said.

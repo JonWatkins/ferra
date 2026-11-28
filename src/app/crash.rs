@@ -54,6 +54,8 @@ pub fn install() {
             let message = log::panic_message(info.payload());
             *THREAD_PANIC.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(format!("{name} crashed: {message}"));
+            // For the loop to say so now, not at the next key.
+            crate::wake::wake();
             return;
         }
         if CATCHING.with(Cell::get) {

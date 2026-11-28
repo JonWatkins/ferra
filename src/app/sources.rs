@@ -2,14 +2,21 @@
 //! terminal panel's shell, git's jobs, language servers and agents, each
 //! a [`Source`] in one table ([`SOURCES`]).
 //!
-//! Each time round, the loop asks whether any source is busy (then it
-//! wakes every `BACKGROUND_POLL` to look, rather than waiting for input),
-//! and calls [`App::update`]: every source takes in what arrived and sends
-//! what's waiting, in the table's order, again while any of them changed
-//! something (up to [`ROUNDS`] times). So what one source hands another
-//! is taken in the same time round: an agent's tool asks a language server
-//! (agents), the request goes out and the answer comes back (language
-//! servers), and the agent gets it (agents again).
+//! The loop sleeps until input comes, a source's thread sends something
+//! (its channel wakes the loop, see `crate::wake`), or a source is due:
+//! one waiting on time (the cursor resting before blame or a server's
+//! asked, a spinner's next frame, a timeout) says when ([`Source::due`]).
+//! Each time it wakes, it calls [`App::update`]: every source takes in
+//! what arrived and sends what's waiting, in the table's order, again
+//! while any of them changed something (up to [`ROUNDS`] times). So what
+//! one source hands another is taken in the same time round: an agent's
+//! tool asks a language server (agents), the request goes out and the
+//! answer comes back (language servers), and the agent gets it (agents
+//! again).
+//!
+//! A source due in the past is looked at again after [`OVERDUE_WAIT`],
+//! not straight away: one that stays overdue (waiting on time and on
+//! something else) costs a look now and then, never a spinning loop.
 //!
 //! One entry isn't input at all: the file tree following the active buffer
 //! is in the table so it catches every switch, however made, before the
@@ -17,6 +24,8 @@
 //!
 //! A panic in one source is caught on its own: the message line names it,
 //! and the others still run.
+
+use std::time::{Duration, Instant};
 
 use super::{App, crash};
 use crate::editor::agent::AgentStatus;
@@ -26,14 +35,17 @@ use crate::ui;
 /// changing things.
 pub const ROUNDS: usize = 8;
 
+/// How long the loop waits for a source that's already due.
+pub const OVERDUE_WAIT: Duration = Duration::from_millis(30);
+
 /// Something the event loop takes in from, besides input: of the app, or
 /// (in tests) of `T`.
 pub struct Source<T = App> {
     /// What it is, for a panic's message ("updating the terminal").
     pub name: &'static str,
-    /// Whether it's waiting on something that'll arrive by itself (then
-    /// the loop keeps looking).
-    pub busy: fn(&T) -> bool,
+    /// When it's next to be looked at, if it's waiting on time (what its
+    /// threads send wakes the loop by itself).
+    pub due: fn(&T) -> Option<Instant>,
     /// Takes in what arrived and sends what's waiting. Returns whether
     /// anything changed that's shown.
     pub update: fn(&mut T) -> bool,
@@ -68,54 +80,64 @@ pub fn update_all<T>(
     shown
 }
 
+/// When the first of `sources` is due, with one already due put off
+/// [`OVERDUE_WAIT`] from `now`.
+pub fn next_due<T>(on: &T, sources: &[Source<T>], now: Instant) -> Option<Instant> {
+    sources
+        .iter()
+        .filter_map(|source| (source.due)(on))
+        .min()
+        .map(|due| if due <= now { now + OVERDUE_WAIT } else { due })
+}
+
 /// Every source, in the order they're updated.
 pub static SOURCES: &[Source] = &[
     Source {
         name: "background jobs",
-        busy: |app| app.background.busy(),
+        due: |_| None,
         update: |app| app.handle_background(),
     },
     Source {
         name: "the terminal",
-        busy: |app| app.editor.terminal_running(),
+        due: |_| None,
         update: |app| app.editor.update_terminal(),
     },
     Source {
         name: "the git job",
-        busy: |app| app.editor.git_job_running(),
+        due: |_| None,
         update: |app| app.editor.update_git_job(),
     },
     Source {
         name: "the git view's diff",
-        busy: |app| app.editor.git_gui_diff_loading(),
+        due: |_| None,
         update: |app| app.editor.update_git_diff(),
     },
     Source {
         name: "the line's blame",
-        busy: |app| app.editor.git_blame_waiting(),
+        due: |app| app.editor.git_blame_due(),
         update: |app| app.editor.update_git_blame(),
     },
     Source {
         name: "the language servers",
-        busy: |app| app.lsp.borrow().active(),
+        due: |app| app.lsp.borrow().due(),
         update: App::update_lsp,
     },
     Source {
         name: "the file tree following the buffer",
-        busy: |_| false,
+        due: |_| None,
         update: |app| app.editor.follow_in_tree(),
     },
     Source {
         name: "the agent",
-        busy: |app| app.agents.running() || app.editor.agent_chat().wants_attention(),
+        due: App::agents_due,
         update: App::update_agents,
     },
 ];
 
 impl App {
-    /// Whether any source is busy.
-    pub(super) fn sources_busy(&self) -> bool {
-        SOURCES.iter().any(|source| (source.busy)(self))
+    /// When the first source is due (see the module's docs).
+    pub(super) fn sources_due(&self) -> Option<Instant> {
+        next_due(self, SOURCES, Instant::now())
     }
 
     /// Takes in what every source has, again while anything changes (see
@@ -140,6 +162,16 @@ impl App {
         let turned = frame.is_some() && frame != self.agent_spinner;
         self.agent_spinner = frame;
         changed || turned
+    }
+
+    /// When the agent's next to be looked at: the spinner's next frame
+    /// while it turns, and its own waits (an answer, diagnostics).
+    fn agents_due(&self) -> Option<Instant> {
+        let spinner = self
+            .agent_spinner
+            .is_some()
+            .then(|| Instant::now() + ui::agent::SPINNER_FRAME);
+        [spinner, self.agents.due()].into_iter().flatten().min()
     }
 }
 
@@ -166,8 +198,8 @@ mod tests {
         caught: Vec<String>,
     }
 
-    fn quiet(_: &World) -> bool {
-        false
+    fn quiet(_: &World) -> Option<Instant> {
+        None
     }
 
     /// The agent (first in the table): asks, then takes the answer in.
@@ -206,12 +238,12 @@ mod tests {
         let sources = [
             Source {
                 name: "agent",
-                busy: quiet,
+                due: quiet,
                 update: agent,
             },
             Source {
                 name: "server",
-                busy: quiet,
+                due: quiet,
                 update: server,
             },
         ];
@@ -223,10 +255,40 @@ mod tests {
     }
 
     #[test]
+    fn the_first_due_is_next_and_one_overdue_waits_a_moment() {
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let sources = [
+            Source {
+                name: "quiet",
+                due: quiet,
+                update: agent,
+            },
+            Source {
+                name: "soon",
+                due: |w: &World| Some(Instant::now() + Duration::from_secs(if w.asked { 1 } else { 60 })),
+                update: agent,
+            },
+        ];
+        let mut world = World::default();
+        assert!(next_due(&world, &sources[..1], now).is_none(), "nothing waits on time");
+        world.asked = true;
+        let due = next_due(&world, &sources, now).unwrap();
+        assert!(due > at(500) && due < at(5000), "the soonest");
+
+        let overdue = [Source {
+            name: "overdue",
+            due: |_: &World| Some(Instant::now() - Duration::from_secs(1)),
+            update: agent,
+        }];
+        assert_eq!(next_due(&world, &overdue, now), Some(now + OVERDUE_WAIT));
+    }
+
+    #[test]
     fn a_source_that_keeps_changing_is_given_a_few_rounds() {
         let sources = [Source {
             name: "chatty",
-            busy: quiet,
+            due: quiet,
             update: |w: &mut World| {
                 w.updates += 1;
                 true
@@ -242,12 +304,12 @@ mod tests {
         let sources = [
             Source {
                 name: "broken",
-                busy: quiet,
+                due: quiet,
                 update: |_: &mut World| panic!("oops"),
             },
             Source {
                 name: "agent",
-                busy: quiet,
+                due: quiet,
                 update: agent,
             },
         ];

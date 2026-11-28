@@ -157,7 +157,7 @@ impl Lsp {
 }
 
 /// How long the agent's requests wait for their server to start.
-const START_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const START_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long `:format` (and saving, with `format-on-save`) waits.
 const FORMAT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);

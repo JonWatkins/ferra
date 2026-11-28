@@ -42,6 +42,7 @@ pub mod plugins;
 pub mod syntax;
 pub mod terminal;
 pub mod ui;
+pub mod wake;
 
 pub use app::App;
 pub use config::Config;
