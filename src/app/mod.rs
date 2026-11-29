@@ -1841,10 +1841,16 @@ impl App {
                     register,
                     char_arg,
                 } => {
+                    let keys = if self.commands.takes_keys(&command) {
+                        vec![self.input.last_keys()]
+                    } else {
+                        Vec::new()
+                    };
                     let invocation = Invocation {
                         count,
                         register,
                         char_arg,
+                        args: &keys,
                         ..Invocation::default()
                     };
                     self.execute(&command, invocation);

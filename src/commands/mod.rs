@@ -101,6 +101,9 @@ pub struct Command {
     /// The command needs one more key as an argument (`f{char}`, `r{char}`).
     /// The input layer waits for it and passes it as `Context::char_arg`.
     pub takes_char: bool,
+    /// The command is told the keys that ran it, in key notation, as its
+    /// one argument (`plugin_popup_key`: which of a popup's keys it was).
+    pub takes_keys: bool,
     /// What `<Tab>` completes for this command's arguments on the `:` line.
     pub arg_completion: ArgCompletion,
     /// How `|` in its arguments is treated on the `:` line.
@@ -125,6 +128,12 @@ impl Command {
     /// Marks the command as taking a character argument.
     pub fn takes_char(&mut self) -> &mut Self {
         self.takes_char = true;
+        self
+    }
+
+    /// Marks the command as told the keys that ran it (see `takes_keys`).
+    pub fn takes_keys(&mut self) -> &mut Self {
+        self.takes_keys = true;
         self
     }
 
@@ -174,6 +183,7 @@ impl CommandRegistry {
             name: name.clone(),
             description: description.into(),
             takes_char: false,
+            takes_keys: false,
             arg_completion: ArgCompletion::None,
             bar: ex::Bar::default(),
             handler: Box::new(handler),
@@ -200,6 +210,11 @@ impl CommandRegistry {
     /// Whether the named command needs a character argument.
     pub fn takes_char(&self, name: &str) -> bool {
         self.get(name).is_some_and(|c| c.takes_char)
+    }
+
+    /// Whether the named command is told the keys that ran it.
+    pub fn takes_keys(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|c| c.takes_keys)
     }
 
     /// Every name a command can be run by: names and aliases, sorted.

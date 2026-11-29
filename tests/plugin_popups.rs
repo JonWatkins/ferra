@@ -1,5 +1,6 @@
 //! Plugins' popups end to end: opened from Lua, drawn, moved about with
-//! `[keys.popup]`, the plugin's own keys running its commands, closing.
+//! `[keys.popup]`, the plugin's own keys running its commands or functions,
+//! closing.
 
 mod common;
 
@@ -120,5 +121,70 @@ fn a_bad_popup_is_the_plugins_error() {
         message.contains("no command named no_such_command"),
         "{message}"
     );
+    assert!(app.editor().popup().is_none());
+}
+
+#[test]
+fn a_popups_keys_can_be_lua_functions() {
+    let mut app = with_plugin(
+        r#"
+        editor.command("colours", function(ctx)
+          local names = { "red", "green" }
+          ctx:popup({
+            title = "Colours",
+            lines = names,
+            select = true,
+            keys = {
+              ["<cr>"] = function(ctx)
+                local chosen = names[ctx:popup_selected()]
+                ctx:popup_close()
+                ctx:insert(chosen)
+              end,
+              ["dd"] = function(ctx) ctx:popup_update({ title = "Deleted " .. ctx.args[1] }) end,
+              ["x"] = "colours_named",
+            },
+          })
+        end)
+        editor.command("colours_named", function(ctx)
+          ctx:popup_update({ title = "Still a command" })
+        end)
+        editor.map("normal", "<Space>C", "colours")
+        "#,
+    );
+    keys(&mut app, "<Space>Cx");
+    assert_eq!(app.editor().popup().unwrap().title, "Still a command");
+    keys(&mut app, "dd");
+    assert_eq!(
+        app.editor().popup().unwrap().title,
+        "Deleted dd",
+        "told its keys"
+    );
+    keys(&mut app, "j<CR>");
+    assert_eq!(text(&app), "green", "<cr> is <CR>");
+    assert!(app.editor().popup().is_none());
+    // What the function did is undone like any change.
+    keys(&mut app, "u");
+    assert_eq!(text(&app), "");
+}
+
+#[test]
+fn a_function_key_goes_with_its_popup() {
+    let mut app = with_plugin(
+        r#"
+        editor.command("first", function(ctx)
+          ctx:popup({ lines = { "one" }, keys = { ["a"] = function(ctx) ctx:insert("first") end } })
+        end)
+        editor.command("second", function(ctx)
+          ctx:popup({ lines = { "two" }, keys = { ["b"] = "second_b" } })
+        end)
+        editor.command("second_b", function(ctx) ctx:popup_close() end)
+        "#,
+    );
+    keys(&mut app, ":first<CR>");
+    keys(&mut app, ":second<CR>");
+    // The first popup's `a` isn't the second's.
+    keys(&mut app, "a");
+    assert_eq!(text(&app), "");
+    keys(&mut app, "b");
     assert!(app.editor().popup().is_none());
 }

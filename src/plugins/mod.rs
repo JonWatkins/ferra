@@ -197,6 +197,15 @@ impl PluginHost {
         let pending = std::mem::take(&mut *self.pending.borrow_mut());
         let mut errors = Vec::new();
 
+        let lua = self.lua.clone();
+        registry
+            .register(
+                popup::KEY_FUNCTION,
+                "Popup: run the plugin's function for the key typed",
+                move |cx| api::call_popup_key(&lua, cx),
+            )
+            .takes_keys();
+
         for (name, description, key) in pending.commands {
             let lua = self.lua.clone();
             let key = Rc::new(key);

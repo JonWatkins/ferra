@@ -1636,7 +1636,8 @@ commands appear in the command palette and can override built-in ones.
 ### Popups
 
 `ctx:popup{...}` shows a bordered window over the editor: text, or a list
-to choose from, with its own keys that run the plugin's commands.
+to choose from, with its own keys that run the plugin's commands or
+functions.
 
 ```lua
 editor.command("fruit", "Pick a fruit", function(ctx)
@@ -1649,7 +1650,10 @@ editor.command("fruit", "Pick a fruit", function(ctx)
     },
     footer = "⏎ insert  q close",    -- in the bottom border
     select = true,                   -- a list: j/k move a selected line
-    keys = { ["<CR>"] = "fruit_insert" },  -- its own keys, run commands
+    keys = {                         -- its own keys: a command's name,
+      ["<CR>"] = "fruit_insert",
+      ["d"] = function(ctx) ctx:popup_update({ title = "No fruit" }) end,  -- or a function
+    },
     on_close = "fruit_closed",       -- optional: run when q/<Esc> closes it
     -- position = "center" | "cursor" | "top-right"; width, height;
     -- selected = 1; focus = false shows it until the next key, like a hover
@@ -1667,8 +1671,10 @@ While it has focus, its own keys come first, then `[keys.popup]`: `j`/`k`
 (and arrows, `<C-n>`/`<C-p>`) move the selection or scroll, `<C-d>`/`<C-u>`
 by half a page, `gg`/`G` to the ends, `q`/`<Esc>` close it, `:` for
 commands. `ctx:popup_update{ lines = ..., title = ..., footer = ...,
-selected = n }` changes it in place. A mistake in the table (an unknown
-command in `keys`, a bad key) is the plugin's error, shown as a message.
+selected = n }` changes it in place. A key's function gets a `ctx` like a
+command's, with the keys typed as `ctx.args[1]`, and lasts as long as its
+popup. A mistake in the table (an unknown command in `keys`, a bad key) is
+the plugin's error, shown as a message.
 
 ### Asking the user
 

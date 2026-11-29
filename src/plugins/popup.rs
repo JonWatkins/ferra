@@ -15,7 +15,10 @@
 //!   select = true,                  -- a list with a selected line
 //!   selected = 1,
 //!   focus = true,                   -- false: shown until the next key
-//!   keys = { ["<CR>"] = "todos_open" },
+//!   keys = {                        -- a command's name, or a function
+//!     ["<CR>"] = "todos_open",
+//!     ["d"] = function(ctx) ... end,
+//!   },
 //!   on_close = "todos_closed",      -- run when q / <Esc> closes it
 //! })
 //! ```
@@ -25,10 +28,16 @@
 //! footer, position, size, whether it's a list, whether it takes focus, its own
 //! keys and an `on_close` command. Everything is checked as it's read (key
 //! notation, that each command exists), so a mistake is the plugin's error
-//! rather than a popup that half works. The popup's keys name commands rather
-//! than holding Lua functions, so they go through the registry like any key:
-//! undo, hooks, errors and `ctx` work with no special cases, and the editor
-//! holds no Lua state.
+//! rather than a popup that half works. The popup's keys run commands, so
+//! they go through the registry like any key: undo, hooks, errors and `ctx`
+//! work with no special cases, and the editor holds no Lua state. A key that's
+//! a Lua function is bound to one command, `plugin_popup_key` (`KEY_FUNCTION`),
+//! and the function stays in Lua: `ctx:popup` keeps the popup's functions in
+//! the Lua registry by the keys that run them, written as typed (`<cr>` is
+//! `<CR>`), replacing the last popup's. The command is `takes_keys`, so the
+//! app passes it the keys that ran it, and it calls that one with an ordinary
+//! `ctx` (`ctx.args[1]` is the keys). No popup open, or keys without a
+//! function, and it does nothing.
 //!
 //! A popup with focus is `Mode::Popup`. When one opens, the app makes a copy of
 //! the keymap with the popup's keys bound in that mode (`App::popup_keymap`)
@@ -41,14 +50,25 @@
 //! centred, by the cursor or at the top right of the active window, scrolls it
 //! to keep the selection in view, and shows where it's at in the bottom border.
 
-use mlua::{Table, Value};
+use mlua::{Function, Table, Value};
 
 use crate::commands::CommandRegistry;
 use crate::editor::popup::{Popup, PopupLine, PopupPosition, PopupSpan};
 use crate::input::parse_keys;
 
-/// A popup from its Lua table.
-pub fn from_table(table: &Table, registry: &CommandRegistry) -> Result<Popup, String> {
+/// The command a popup's key that's a Lua function is bound to: the plugin
+/// host keeps the functions (`PluginHost::install`), by the keys that run
+/// them.
+pub const KEY_FUNCTION: &str = "plugin_popup_key";
+
+/// A popup's keys that are Lua functions, by their keys in key notation.
+pub type KeyFunctions = Vec<(String, Function)>;
+
+/// A popup from its Lua table, and its keys that are Lua functions.
+pub fn from_table(
+    table: &Table,
+    registry: &CommandRegistry,
+) -> Result<(Popup, KeyFunctions), String> {
     let field = |name: &str| -> Result<Value, String> {
         table
             .get::<Value>(name)
@@ -98,13 +118,26 @@ pub fn from_table(table: &Table, registry: &CommandRegistry) -> Result<Popup, St
     };
 
     let mut keys = Vec::new();
+    let mut functions = Vec::new();
     if let Value::Table(map) = field("keys")? {
-        for pair in map.pairs::<String, String>() {
-            let (notation, command) =
-                pair.map_err(|e| format!("popup.keys: key = \"command name\" pairs ({e})"))?;
-            parse_keys(&notation).map_err(|e| format!("popup.keys: {e}"))?;
-            check_command(registry, &command, "popup.keys")?;
-            keys.push((notation, command));
+        let usage = "popup.keys: key = \"command name\" or function pairs";
+        for pair in map.pairs::<String, Value>() {
+            let (notation, value) = pair.map_err(|e| format!("{usage} ({e})"))?;
+            let parsed = parse_keys(&notation).map_err(|e| format!("popup.keys: {e}"))?;
+            match value {
+                Value::String(command) => {
+                    let command = command.to_string_lossy();
+                    check_command(registry, &command, "popup.keys")?;
+                    keys.push((notation, command));
+                }
+                Value::Function(function) => {
+                    // Found again by the keys as typed, so `<cr>` is `<CR>`.
+                    let typed: String = parsed.iter().map(ToString::to_string).collect();
+                    functions.push((typed, function));
+                    keys.push((notation, KEY_FUNCTION.to_string()));
+                }
+                other => return Err(format!("{usage}, not {}", other.type_name())),
+            }
         }
         keys.sort();
     }
@@ -134,7 +167,7 @@ pub fn from_table(table: &Table, registry: &CommandRegistry) -> Result<Popup, St
     if let Some(selected) = number("selected")? {
         popup.select((selected.max(1) - 1) as usize);
     }
-    Ok(popup)
+    Ok((popup, functions))
 }
 
 fn check_command(registry: &CommandRegistry, command: &str, what: &str) -> Result<(), String> {
@@ -226,7 +259,7 @@ mod tests {
         let table: Table = lua.load(lua_table).eval().unwrap();
         let mut registry = CommandRegistry::new();
         registry.register("open_it", "", |_| Ok(()));
-        from_table(&table, &registry)
+        from_table(&table, &registry).map(|(popup, _)| popup)
     }
 
     #[test]
@@ -249,6 +282,27 @@ mod tests {
     }
 
     #[test]
+    fn a_key_can_be_a_function() {
+        let lua = mlua::Lua::new();
+        let table: Table = lua
+            .load(r#"{ keys = { ["<cr>"] = function() end, ["x"] = "open_it" } }"#)
+            .eval()
+            .unwrap();
+        let mut registry = CommandRegistry::new();
+        registry.register("open_it", "", |_| Ok(()));
+        let (p, functions) = from_table(&table, &registry).unwrap();
+        assert_eq!(
+            p.keys,
+            [
+                ("<cr>".to_string(), KEY_FUNCTION.to_string()),
+                ("x".to_string(), "open_it".to_string())
+            ]
+        );
+        let typed: Vec<_> = functions.iter().map(|(keys, _)| keys.as_str()).collect();
+        assert_eq!(typed, ["<CR>"], "found by the keys as typed");
+    }
+
+    #[test]
     fn mistakes_are_errors() {
         let error = |table| popup(table).unwrap_err();
         assert_eq!(
@@ -256,6 +310,7 @@ mod tests {
             "popup.keys: no command named nope"
         );
         assert!(error(r#"{ keys = { ["<Bad>"] = "open_it" } }"#).starts_with("popup.keys:"));
+        assert!(error(r#"{ keys = { x = 3 } }"#).contains("or function pairs, not integer"));
         assert!(error(r#"{ position = "middle" }"#).contains("Unknown popup position"));
         assert!(error(r#"{ lines = { 3 } }"#).contains("popup.lines[1]"));
         assert!(error(r#"{ width = 1 }"#).contains("3 or more"));

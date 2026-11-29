@@ -73,6 +73,41 @@ pub fn call_returning<R: mlua::FromLuaMulti>(
     event: Option<&Event>,
 ) -> Result<R, String> {
     let function: mlua::Function = lua.registry_value(key).map_err(|e| describe(&e))?;
+    call_function(lua, function, cx, event)
+}
+
+/// Where `ctx:popup` keeps the popup's keys that are Lua functions (a table
+/// of them by key notation), for `plugin_popup_key`.
+const POPUP_KEYS: &str = "ferra.popup_keys";
+
+/// `plugin_popup_key`: runs the open popup's function for the keys that ran
+/// it (`cx.args[0]`). Keys bound to it come only from the popup `ctx:popup`
+/// opened last, so its functions are the ones kept.
+pub fn call_popup_key(lua: &Lua, cx: &mut Context) -> CommandResult {
+    let (Some(keys), Some(_)) = (cx.args.first(), cx.editor.popup()) else {
+        return Ok(());
+    };
+    let functions: Option<Table> = lua
+        .named_registry_value(POPUP_KEYS)
+        .map_err(|e| describe(&e))?;
+    let function: Option<mlua::Function> = functions
+        .map(|t| t.get(keys.as_str()))
+        .transpose()
+        .map_err(|e| describe(&e))?
+        .flatten();
+    match function {
+        Some(function) => call_function(lua, function, cx, None),
+        None => Ok(()),
+    }
+}
+
+/// [`call_returning`] with the function itself.
+fn call_function<R: mlua::FromLuaMulti>(
+    lua: &Lua,
+    function: mlua::Function,
+    cx: &mut Context,
+    event: Option<&Event>,
+) -> Result<R, String> {
     let cell = RefCell::new(cx);
     lua.scope(|scope| {
         let ctx = lua.create_table()?;
@@ -236,11 +271,13 @@ pub fn call_returning<R: mlua::FromLuaMulti>(
         // Popups (`plugins/popup.rs` reads the table).
         ctx.set(
             "popup",
-            scope.create_function(|_, (_, spec): (Value, Table)| {
+            scope.create_function(|lua, (_, spec): (Value, Table)| {
                 let mut guard = cell.borrow_mut();
                 let cx = &mut **guard;
-                let popup =
+                let (popup, functions) =
                     super::popup::from_table(&spec, cx.registry).map_err(mlua::Error::runtime)?;
+                // The last popup's functions go: only this one's keys are bound.
+                lua.set_named_registry_value(POPUP_KEYS, lua.create_table_from(functions)?)?;
                 cx.editor.open_popup(popup);
                 Ok(())
             })?,
