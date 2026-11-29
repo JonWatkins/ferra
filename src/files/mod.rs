@@ -248,6 +248,37 @@ fn write_in_place(target: &Path, dir: &Path, contents: &[u8]) -> io::Result<()> 
     }
 }
 
+/// `path` made absolute (from the current folder) and resolved as the file
+/// system does (`/tmp` is `/private/tmp` on macOS), even if it doesn't
+/// exist yet: the same file always comes out as the same path.
+pub fn absolute(path: &Path) -> PathBuf {
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    if let Ok(real) = std::fs::canonicalize(&path) {
+        return real;
+    }
+    // Not there yet (a file to create, a move's target): its nearest folder
+    // that is, as the file system resolves it (`/tmp` is `/private/tmp` on
+    // macOS), and the rest as given, so it's written as files that exist are.
+    let mut rest = Vec::new();
+    let mut at = path.as_path();
+    while let Some(parent) = at.parent() {
+        rest.push(
+            at.file_name()
+                .map(std::ffi::OsStr::to_os_string)
+                .unwrap_or_default(),
+        );
+        if let Ok(real) = std::fs::canonicalize(parent) {
+            return rest.iter().rev().fold(real, |p, part| p.join(part));
+        }
+        at = parent;
+    }
+    path
+}
+
 /// The real file behind `path`, if `path` is a symlink.
 fn resolve_symlink(path: &Path) -> PathBuf {
     let is_symlink = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());

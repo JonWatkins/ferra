@@ -194,12 +194,17 @@ impl Editor {
             .collect()
     }
 
-    /// The open buffer for `path`, if any.
+    /// The open buffer for `path`, if any: paths are compared as the file
+    /// system resolves them, so the same file opened by two different
+    /// paths (or one not yet written) is one buffer.
     pub fn find_open_path(&self, path: &Path) -> Option<DocumentId> {
-        let wanted = canonical(path);
+        let wanted = crate::files::absolute(path);
         std::iter::once(&self.document)
             .chain(&self.background)
-            .find(|doc| doc.path().is_some_and(|p| canonical(p) == wanted))
+            .find(|doc| {
+                doc.path()
+                    .is_some_and(|p| crate::files::absolute(p) == wanted)
+            })
             .map(Document::id)
     }
 
@@ -236,12 +241,6 @@ impl Editor {
         self.last_id += 1;
         DocumentId(self.last_id)
     }
-}
-
-/// The path with symlinks and `..` resolved where possible, so the same file
-/// opened by two different paths is one buffer.
-fn canonical(path: &Path) -> std::path::PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(test)]

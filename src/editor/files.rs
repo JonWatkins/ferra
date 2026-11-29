@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{DiskState, Document, Editor, Message, Mode, OpenInfo, SaveInfo};
+use super::{DiskState, Document, DocumentId, Editor, Message, Mode, OpenInfo, SaveInfo};
 use crate::core::{LineEnding, Position};
 use crate::events::Event;
 use crate::files::FileError;
@@ -217,6 +217,20 @@ impl Editor {
             }
             self.show_disk_reports(&[report]);
         }
+    }
+
+    /// Reloads buffer `id` from its file now, without waiting for the next
+    /// check (for a file the editor itself just wrote under it).
+    pub(super) fn reload_buffer(&mut self, id: DocumentId) -> Result<(), String> {
+        let fallback = self.options.fallback_encoding.0;
+        let document = self.document_by_id_mut(id).ok_or("No such buffer")?;
+        document
+            .reload_in_place(fallback)
+            .map_err(|e| e.to_string())?;
+        if id == self.document.id() {
+            self.after_active_reload();
+        }
+        Ok(())
     }
 
     fn after_active_reload(&mut self) {
