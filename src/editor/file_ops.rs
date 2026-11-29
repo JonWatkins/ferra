@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::input_box::InputBox;
 use super::popup::{Popup, PopupSpan};
-use super::{Document, Editor, Message, Mode};
+use super::{Document, DocumentId, Editor, Message, Mode};
 use crate::files::{self, FileError};
 
 impl Editor {
@@ -206,10 +206,52 @@ impl Editor {
         Ok(())
     }
 
+    /// The buffers open where moving `from` to `to` puts a file, though
+    /// not written yet (`:e new.rs`), with the paths they're for: they'd
+    /// be left over a file they aren't. Refused if the user has typed in
+    /// one (the path given).
+    pub(in crate::editor) fn waiting_at_move(
+        &self,
+        from: &Path,
+        to: &Path,
+    ) -> Result<Vec<(DocumentId, PathBuf)>, PathBuf> {
+        let (from, to) = (files::absolute(from), files::absolute(to));
+        let mut waiting = Vec::new();
+        for doc in std::iter::once(&self.document).chain(&self.background) {
+            let Some(path) = doc.path().map(files::absolute) else {
+                continue;
+            };
+            let Ok(rest) = path.strip_prefix(&to) else {
+                continue;
+            };
+            let source = if rest.as_os_str().is_empty() {
+                from.clone()
+            } else {
+                from.join(rest)
+            };
+            if path.starts_with(&from) || !source.exists() {
+                continue;
+            }
+            if doc.is_modified() {
+                return Err(path);
+            }
+            waiting.push((doc.id(), path));
+        }
+        Ok(waiting)
+    }
+
     /// Moves `from` (a file or folder) to `to`, open buffers in it
-    /// following, and shows it in the tree.
-    pub(super) fn move_path(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+    /// following, and shows it in the tree. A buffer open where it goes
+    /// but not written (`:e new.rs`) gives way to the moved one, or gets
+    /// the moved file's text; not if the user has typed in it.
+    pub(in crate::editor) fn move_path(&mut self, from: &Path, to: &Path) -> Result<(), String> {
         let (from, to) = (from.to_path_buf(), to.to_path_buf());
+        let waiting = self.waiting_at_move(&from, &to).map_err(|path| {
+            format!(
+                "{} is open with unsaved changes: nothing was moved",
+                self.relative(&path)
+            )
+        })?;
         files::rename(&from, &to).map_err(|e| self.say_exists(e))?;
         // Open buffers in it follow it.
         let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -224,6 +266,20 @@ impl Editor {
                     to.join(rest)
                 };
                 doc.moved_to(moved);
+            }
+        }
+        // One buffer for one file: the moved one, else the waiting one
+        // with what's there now.
+        for (id, path) in waiting {
+            let moved = std::iter::once(&self.document)
+                .chain(&self.background)
+                .find(|d| d.id() != id && d.path().map(files::absolute) == Some(path.clone()))
+                .map(Document::id);
+            match moved {
+                Some(moved) => self.replace_buffer(id, moved),
+                None => {
+                    let _ = self.reload_buffer(id);
+                }
             }
         }
         if let Some(explorer) = self.explorer.as_mut() {
@@ -417,5 +473,46 @@ impl Editor {
     pub fn reveal_in_file_manager(&mut self, tree: bool) -> Result<(), String> {
         let path = self.target_path(tree).ok_or("No file")?;
         crate::files::reveal(&path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renaming_onto_a_new_buffer_not_written_fills_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("old.rs"), dir.path().join("new.rs"));
+        std::fs::write(&from, "fn main() {}\n").unwrap();
+        let mut editor = Editor::default();
+        editor.open(&to).unwrap();
+        let id = editor.document.id();
+
+        editor.tree_target = Some(from.clone());
+        editor.tree_rename("new.rs").unwrap();
+        assert_eq!(editor.document.id(), id);
+        assert_eq!(editor.document.buffer().text(), "fn main() {}");
+        assert!(!editor.document.is_modified());
+        // It's the file's buffer now: writing it works.
+        editor.document.insert_str("x");
+        editor.save(None, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "xfn main() {}\n");
+    }
+
+    #[test]
+    fn renaming_onto_a_new_buffer_typed_in_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("old.rs"), dir.path().join("new.rs"));
+        std::fs::write(&from, "fn main() {}\n").unwrap();
+        let mut editor = Editor::default();
+        editor.open(&to).unwrap();
+        editor.document.insert_str("hello");
+
+        editor.tree_target = Some(from.clone());
+        let error = editor.tree_rename("new.rs").unwrap_err();
+        assert!(error.contains("unsaved"), "{error}");
+        assert!(from.exists() && !to.exists());
+        assert_eq!(editor.document.buffer().text(), "hello");
     }
 }
