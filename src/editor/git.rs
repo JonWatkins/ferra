@@ -78,7 +78,9 @@ pub struct GitState {
     /// The `.git`s found above open files (or the current folder) that git
     /// couldn't read (`safe.directory`, a broken `.git`, no git), and when
     /// each was last changed: not tried again by `git_notice_new_repos`
-    /// until that changes or git's read again for another reason.
+    /// until that changes or git's read again for another reason (focus,
+    /// leaving the terminal panel, `:git_refresh`). What fixed it may not
+    /// have touched the `.git` (`safe.directory` is in `~/.gitconfig`).
     unreadable: HashMap<std::path::PathBuf, Option<std::time::SystemTime>>,
 }
 
