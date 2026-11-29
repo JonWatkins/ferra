@@ -901,10 +901,11 @@ impl Editor {
     }
 
     /// The `edit_buffer` tool: each `(old, new, all)` replacement made in
-    /// the file's buffer (opened if it isn't), together as one undo step,
-    /// shown as it happens. Each `old` must be there once (or `all`
-    /// replaces every one), checked before any is made, and they mustn't
-    /// overlap. The file's saved if it had no unsaved changes, so the disk
+    /// the file's buffer (opened if it isn't), together as one undo step
+    /// (part of the user's insert, if they're typing in it: see
+    /// `edit_document`), shown as it happens. Each `old` must be there once
+    /// (or `all` replaces every one), checked before any is made, and they
+    /// mustn't overlap. The file's saved if it had no unsaved changes, so the disk
     /// keeps up. Returns what was done and the buffer, for its diagnostics.
     pub fn agent_edit_buffer(
         &mut self,
