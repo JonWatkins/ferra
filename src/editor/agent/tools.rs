@@ -625,6 +625,13 @@ impl Editor {
                 shown(file)
             ));
         }
+        // Before a language server's asked, so its edits aren't made for a
+        // move that's then refused.
+        if self.waiting_at_move(&source, &target).is_err() {
+            return Err(format!(
+                "{to} is open in the editor with unsaved text: nothing was moved"
+            ));
+        }
         let id = self.agent_buffer(&source)?;
         if !self.options.lsp {
             return self.agent_move_document(id, &target, None, false).map(Some);

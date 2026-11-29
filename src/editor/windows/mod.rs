@@ -1033,6 +1033,40 @@ impl Editor {
         self.forget_tab(old);
     }
 
+    /// Buffer `old` closed, `new` (another open buffer, of the same file)
+    /// taking its place: in the windows that showed it, in their tabs, and
+    /// as the active buffer if it was.
+    pub(in crate::editor) fn replace_buffer(&mut self, old: DocumentId, new: DocumentId) {
+        if old == new || self.document_by_id(new).is_none() {
+            return;
+        }
+        self.save_active_window();
+        for window in &mut self.windows.windows {
+            if window.document == old {
+                window.document = new;
+                window.cursor = Position::default();
+            }
+            if let Some(at) = window.tabs.iter().position(|&t| t == old) {
+                if window.tabs.contains(&new) {
+                    window.tabs.remove(at);
+                } else {
+                    window.tabs[at] = new;
+                }
+            }
+        }
+        if self.document.id() == old {
+            let index = self
+                .background
+                .iter()
+                .position(|d| d.id() == new)
+                .expect("new is open and not active");
+            self.document = self.background.remove(index);
+            self.refresh_options();
+        } else {
+            self.background.retain(|d| d.id() != old);
+        }
+    }
+
     pub(in crate::editor) fn save_active_window(&mut self) {
         let document = self.document.id();
         let cursor = self.document.cursor();
