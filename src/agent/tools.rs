@@ -525,10 +525,10 @@ pub fn call(editor: &mut Editor, call: u64, name: &str, args: &Value) -> Called 
     // Files changed outside the editor (from the agent's shell, a
     // formatter) are read again first, as the user's idle check would: a
     // tool never works from text the disk has moved past. Buffers with the
-    // user's unsaved changes are kept, and warned about.
-    if editor.options.watch_files {
-        editor.check_disk_changes();
-    }
+    // user's unsaved changes are kept, and warned about. This runs whatever
+    // `watch-files` says: that option is about noticing changes while the
+    // user works, and a stamp check per open buffer is cheap.
+    editor.check_disk_changes();
     let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) else {
         return Called::Done(Err(format!("No tool named {name}")));
     };
@@ -676,6 +676,26 @@ mod tests {
         assert!(read.contains("from the shell"), "{read}");
         let changes = done(call(&mut editor, 3, "buffer_changes", &json!({})));
         assert_eq!(changes, "No open file has unsaved changes");
+    }
+
+    #[test]
+    fn a_tool_sees_what_the_shell_wrote_with_watch_files_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        let file = path.to_str().unwrap();
+        let mut editor = Editor::default();
+        editor.options.watch_files = false;
+        let args = json!({"path": file, "old_text": "two", "new_text": "TWO"});
+        done(call(&mut editor, 1, "edit_buffer", &args));
+        // A formatter run from the agent's shell rewrites it; the next edit
+        // lands on that text and saves.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, "formatted\nTWO\n").unwrap();
+        let args = json!({"path": file, "old_text": "formatted", "new_text": "FORMATTED"});
+        let edited = done(call(&mut editor, 2, "edit_buffer", &args));
+        assert!(!edited.contains("changed on disk"), "{edited}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "FORMATTED\nTWO\n");
     }
 
     #[cfg(unix)]
