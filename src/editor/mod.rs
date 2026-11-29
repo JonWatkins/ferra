@@ -327,6 +327,9 @@ pub struct Editor {
     signature: Option<signature::SignatureHelp>,
     /// Added to the next save's message (see `note_for_save`).
     save_note: Option<String>,
+    /// Whether the active buffer's reload waits for the user to finish
+    /// what they're in (set by the app; see `hold_active_reload`).
+    active_reload_held: bool,
     /// How `:format` reaches language servers (set by the app).
     formatter: Option<Box<dyn lsp::Formatter>>,
     /// The buffer and its edit count before the key being handled, to tell

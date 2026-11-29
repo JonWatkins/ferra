@@ -195,18 +195,52 @@ impl Editor {
     /// Checks every buffer's file for changes made by other programs (when
     /// the terminal regains focus, and `:checktime`).
     pub fn check_disk_changes(&mut self) {
-        let mut reports: Vec<DiskReport> =
-            check_document(&mut self.document, self.options.fallback_encoding.0)
-                .into_iter()
-                .collect();
-        if matches!(reports.first(), Some(DiskReport::Reloaded(_))) {
-            self.after_active_reload();
-        }
+        let reports = self.check_disk(true);
+        self.show_disk_reports(&reports);
+    }
+
+    /// Whether the active buffer's reload must wait: the user's mid-command
+    /// (visual mode, a pending operator, a picker or the command line; the
+    /// app's `can_reload` says). Set by the app before the agent's tool
+    /// calls run.
+    pub fn hold_active_reload(&mut self, held: bool) {
+        self.active_reload_held = held;
+    }
+
+    /// The check before each of the agent's tool calls: as
+    /// [`check_disk_changes`](Self::check_disk_changes), but the active
+    /// buffer waits while [held](Self::hold_active_reload), so a reload
+    /// can't shift the text under a selection or a pending `d`. It's
+    /// checked by the next call once the user's resting (its change isn't
+    /// acknowledged meanwhile). Reloads aren't announced, only problems:
+    /// a read-only call shouldn't cover a message the user's reading with
+    /// news of the agent's own doing.
+    pub fn check_disk_changes_for_agent(&mut self) {
+        let reports = self.check_disk(!self.active_reload_held);
+        let problems: Vec<DiskReport> = reports
+            .into_iter()
+            .filter(|report| !matches!(report, DiskReport::Reloaded(_)))
+            .collect();
+        self.show_disk_reports(&problems);
+    }
+
+    /// Checks the background buffers' files, and the active one's if
+    /// `active`.
+    fn check_disk(&mut self, active: bool) -> Vec<DiskReport> {
         let fallback = self.options.fallback_encoding.0;
+        let mut reports = Vec::new();
+        if active {
+            if let Some(report) = check_document(&mut self.document, fallback) {
+                if matches!(report, DiskReport::Reloaded(_)) {
+                    self.after_active_reload();
+                }
+                reports.push(report);
+            }
+        }
         for document in &mut self.background {
             reports.extend(check_document(document, fallback));
         }
-        self.show_disk_reports(&reports);
+        reports
     }
 
     /// Checks the active buffer's file (after switching to it).

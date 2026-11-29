@@ -19,7 +19,11 @@
 //!   `App::check_files_while_idle` (see `app/watch_files.rs`), which does
 //!   nothing unless the app is idle (normal mode, no keys pending), so a
 //!   reload never lands mid-insert or under a pending operator. While a folder
-//!   can't be watched, the files are looked at once a second instead. An
+//!   can't be watched, the files are looked at once a second instead. Each
+//!   of the agent's tool calls checks first, whatever `watch-files` says
+//!   (`Editor::check_disk_changes_for_agent`), but leaves the active buffer
+//!   while the app couldn't reload it (`Editor::hold_active_reload`), and
+//!   only reports problems, not reloads. An
 //!   unmodified buffer reloads with
 //!   `Document::reload_in_place`, which replaces only the part of the text
 //!   between the common prefix and suffix, as one undo step, so the cursor and

@@ -527,8 +527,10 @@ pub fn call(editor: &mut Editor, call: u64, name: &str, args: &Value) -> Called 
     // tool never works from text the disk has moved past. Buffers with the
     // user's unsaved changes are kept, and warned about. This runs whatever
     // `watch-files` says: that option is about noticing changes while the
-    // user works, and a stamp check per open buffer is cheap.
-    editor.check_disk_changes();
+    // user works, and a stamp check per open buffer is cheap. The active
+    // buffer waits while the user's mid-command, as their own reload does
+    // (`Editor::check_disk_changes_for_agent`).
+    editor.check_disk_changes_for_agent();
     let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) else {
         return Called::Done(Err(format!("No tool named {name}")));
     };
