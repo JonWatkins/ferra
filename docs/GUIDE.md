@@ -1569,6 +1569,9 @@ before-save = ["trim_trailing_whitespace"]
 
 Events: `opened`, `before-save`, `after-save`, `mode-changed`,
 `buffer-changed`. A `before-save` command that fails cancels the save.
+The save hooks run on your saves only: files the coding agent saves
+don't run them (or Lua plugins' save hooks), since they act on the
+buffer in front of you, and would change the agent's text behind its back.
 
 ## Lua plugins
 

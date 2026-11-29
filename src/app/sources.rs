@@ -161,10 +161,11 @@ impl App {
         let changed = update_all(self, SOURCES, |app, name, panic| {
             app.caught_panic(&format!("updating {name}"), panic);
         });
-        // What the sources raised (the agent's tools opening and saving
-        // files) is heard now, not at the next key, unless that would land
-        // mid-command, as a reload waits: git reads a saved file's base,
-        // the tree lists it, hooks run.
+        // What the sources raised (the agent's tools opening files) is
+        // heard now, not at the next key, unless that would land
+        // mid-command, as a reload waits: git reads an opened file's base,
+        // hooks run. (The agent's saves raise nothing; see
+        // `Editor::agent_save_changed`.)
         let raised = self.editor.has_events() && self.can_reload();
         if raised {
             self.dispatch_events();

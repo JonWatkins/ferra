@@ -187,3 +187,49 @@ fn hooks_that_trigger_each_other_are_stopped() {
         message(&app)
     );
 }
+
+#[test]
+fn the_agent_saving_another_file_leaves_the_active_buffer_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mine = dir.path().join("mine.txt");
+    let theirs = dir.path().join("theirs.txt");
+    fs::write(&mine, "trailing  \n").unwrap();
+    fs::write(&theirs, "agent\n").unwrap();
+    let mut app = app_with_config(
+        r#"
+        [hooks]
+        after-save = ["trim_trailing_whitespace"]
+        "#,
+    );
+    let heard = log();
+    let seen = heard.clone();
+    app.commands_mut()
+        .on(EventKind::AfterSave, "log", move |_, _| {
+            seen.borrow_mut().push("after-save".into());
+            Ok(())
+        });
+    app.open(&theirs);
+    app.open(&mine);
+    let id = app
+        .editor()
+        .buffers()
+        .into_iter()
+        .find(|b| b.name.ends_with("theirs.txt"))
+        .unwrap()
+        .id;
+    app.editor_mut().agent_change(&[], |e| {
+        e.document_by_id_mut(id)
+            .unwrap()
+            .insert(Default::default(), "the ");
+    });
+    app.update();
+    keys(&mut app, "<Esc>");
+
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "the agent\n");
+    assert_eq!(text(&app), "trailing  ", "the user's buffer is untouched");
+    assert!(!app.editor().document.is_modified());
+    assert!(
+        heard.borrow().is_empty(),
+        "hooks don't hear the agent's saves"
+    );
+}

@@ -28,6 +28,11 @@
 //!   events, so dispatch repeats, but stops after 8 rounds with an error so two
 //!   hooks can't trigger each other forever. A hook's own edits form a separate
 //!   undo step.
+//!
+//! The save events are the user's saves'. The agent's saves raise neither
+//! (`Editor::agent_save_changed`): hooks act on the active buffer, which may
+//! be another file, and would change the agent's text behind its back. Git,
+//! the tree and plugin views hear of them directly.
 
 use std::path::PathBuf;
 
