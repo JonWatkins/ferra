@@ -375,3 +375,22 @@ fn a_file_opened_later_is_watched_too() {
     change_externally(&other, "b\n", 5);
     assert!(update_until(&mut app, |app| text(app) == "b"));
 }
+
+#[test]
+fn the_agents_check_leaves_the_active_buffer_while_the_user_is_mid_command() {
+    // The agent's shell ran a formatter; its next tool call checks the disk.
+    let (_dir, path, mut app) = setup("one\ntwo\nthree\n");
+    for pending in ["v", "d"] {
+        keys(&mut app, pending);
+        change_externally(&path, &format!("{pending}\none\ntwo\nthree\n"), 5);
+        app.update();
+        app.editor_mut().check_disk_changes_for_agent();
+        assert_eq!(text(&app), "one\ntwo\nthree", "after {pending}");
+        keys(&mut app, "<Esc>");
+    }
+    // Resting again: the next call reloads it, without a message of its own.
+    app.update();
+    app.editor_mut().check_disk_changes_for_agent();
+    assert_eq!(text(&app), "d\none\ntwo\nthree");
+    assert!(!message(&app).contains("reloaded"), "{}", message(&app));
+}

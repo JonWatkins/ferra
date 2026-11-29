@@ -176,6 +176,10 @@ impl App {
     /// Sends the agent what the editor wants sent, and takes in what it
     /// said; the sidebar's spinner turns while it works.
     fn update_agents(&mut self) -> bool {
+        // A tool call reloads changed files first, but not the active
+        // buffer under a selection or a pending operator.
+        let held = !self.can_reload();
+        self.editor.hold_active_reload(held);
         let changed = self.agents.update(&mut self.editor);
         let spinning = self.editor.agent_chat().shown()
             && matches!(
