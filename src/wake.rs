@@ -62,7 +62,12 @@ impl Wake {
         if self.pending.swap(true, Ordering::SeqCst) {
             return;
         }
-        if let Some(wake) = self.how.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+        if let Some(wake) = self
+            .how
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
             wake();
         }
     }
@@ -121,7 +126,11 @@ mod tests {
         assert_eq!(wakes.load(Ordering::SeqCst), 1, "coalesced");
         wake.woken();
         wake.wake();
-        assert_eq!(wakes.load(Ordering::SeqCst), 2, "woken again after it looked");
+        assert_eq!(
+            wakes.load(Ordering::SeqCst),
+            2,
+            "woken again after it looked"
+        );
     }
 
     #[test]
