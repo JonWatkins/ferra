@@ -170,6 +170,33 @@ impl Editor {
         files.chain(self.git.status_git_dir.clone()).collect()
     }
 
+    /// After a change in a watched folder: if a file that wasn't in a
+    /// repository is now (`git init` run since it opened), or the folder
+    /// ferra's in is, git's read again, and that repository's watched from
+    /// then on. Returns whether it looked.
+    pub fn git_notice_new_repos(&mut self) -> bool {
+        if !self.options.git {
+            return false;
+        }
+        let file = std::iter::once(&self.document)
+            .chain(&self.background)
+            .filter(|d| {
+                self.git
+                    .files
+                    .get(&d.id())
+                    .is_none_or(|f| f.git_dir.is_none())
+            })
+            .filter_map(|d| d.path())
+            .any(git::looks_in_repo);
+        let folder = self.git.status.is_none()
+            && std::env::current_dir().is_ok_and(|d| git::looks_in_repo(&d));
+        if !file && !folder {
+            return false;
+        }
+        self.git_refresh_all();
+        true
+    }
+
     /// The repository's changes, again: the one the current file's in, or
     /// the current folder's.
     pub fn git_refresh_status(&mut self) {

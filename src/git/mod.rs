@@ -144,6 +144,14 @@ pub fn git_dir(path: &Path) -> Option<PathBuf> {
     Some(std::fs::canonicalize(&dir).unwrap_or(dir))
 }
 
+/// Whether `path` looks to be in a repository: a `.git` beside it or in a
+/// folder above. A look at the disk, not a run of git, so cheap enough to
+/// ask whenever a folder changes (see `Editor::git_notice_new_repos`).
+pub fn looks_in_repo(path: &Path) -> bool {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    path.ancestors().any(|dir| dir.join(".git").exists())
+}
+
 /// A changed file, as `git status` sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileStatus {

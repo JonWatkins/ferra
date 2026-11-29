@@ -1104,6 +1104,11 @@ impl Editor {
         std::mem::take(&mut self.events)
     }
 
+    /// Whether events are waiting to be handed out.
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     /// Asks the app to repeat the last change, with `count` replacing the
     /// original count if given.
     pub fn request_repeat(&mut self, count: Option<usize>) {
