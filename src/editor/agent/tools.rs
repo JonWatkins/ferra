@@ -1276,11 +1276,17 @@ impl Editor {
                 }
             }
         }
-        // Saved as the user's saves are: the tree, git's base text (the
-        // gutter's marks), plugins and hooks hear of it.
+        // The tree, git's base text (the gutter's marks) and plugin views
+        // hear of it as they do of the user's saves. Hooks don't: they act
+        // on the active buffer, which may be another file (and the user may
+        // be typing in it), and they'd change the agent's text behind its
+        // back. So no `BeforeSave` ran either, and no `AfterSave` is raised.
+        if !saved.is_empty() {
+            self.plugin_views_saw(crate::events::EventKind::AfterSave);
+        }
         for path in saved {
             self.sidebar_saw_save(&path);
-            self.emit(crate::events::Event::AfterSave { path });
+            self.git_saw(&crate::events::Event::AfterSave { path });
         }
         let mut note = String::new();
         if left.len() == ids_count && ids_count > 0 {
