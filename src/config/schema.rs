@@ -86,7 +86,7 @@ fn category_of(path: &str) -> &'static str {
         | "statusline-layout" => "Workbench",
         "search" => "Search",
         "file-picker" | "fallback-encoding" | "watch-files" | "path" | "suffixes-add" => "Files",
-        "git" | "git-blame" => "Git",
+        "git" | "git-base" | "git-blame" => "Git",
         "lsp" | "auto-complete" | "highlight-references" | "inlay-hints" | "code-action-sign" => {
             "Language servers"
         }

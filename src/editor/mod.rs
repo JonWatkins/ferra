@@ -440,6 +440,9 @@ impl Editor {
         if is("terminal-close") {
             self.apply_terminal_close(options.terminal_close);
         }
+        if is("git-base") || is("git") {
+            self.git_refresh_all();
+        }
     }
 
     /// Records how the language servers are doing, for `:lsp`.

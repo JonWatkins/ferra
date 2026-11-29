@@ -139,7 +139,7 @@ static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "buffer_changes",
-        description: "The user's changes as a unified diff: a file as the editor has it (unsaved edits included) against the saved file (against: saved, the default) or against git's staged text (against: git, what the gutter shows). With no path, every open file with such changes. Use it for 'review what I wrote' or 'finish what I started'; git diff from the shell can't see unsaved edits.",
+        description: "The user's changes as a unified diff: a file as the editor has it (unsaved edits included) against the saved file (against: saved, the default) or against git (against: git, what the gutter shows: the staged text, or the last commit's with git-base = head). With no path, every open file with such changes. Use it for 'review what I wrote' or 'finish what I started'; git diff from the shell can't see unsaved edits.",
         schema: || {
             json!({
                 "type": "object",

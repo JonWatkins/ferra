@@ -3,7 +3,9 @@
 //! gutter keeps up with typing).
 //!
 //! A file's *base* is its staged version (the index, `git show :./file`),
-//! as VS Code's gutter uses: lines you've staged stop showing as changes.
+//! as VS Code's gutter uses: lines you've staged stop showing as changes; or,
+//! with `git-base = "head"`, its last commit's (`committed_text`, `git show
+//! HEAD:./file`).
 //! `line_changes` diffs the buffer's lines against it into hunks of added,
 //! changed and removed lines.
 //!
@@ -93,6 +95,14 @@ fn dir_of(path: &Path) -> Option<PathBuf> {
 pub fn staged_text(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let bytes = git(&dir_of(path)?, &["show", &format!(":./{name}")])?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The text of the file at `path` in the last commit (`HEAD`), if it's in
+/// a repository and was committed. Line breaks as in the file.
+pub fn committed_text(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let bytes = git(&dir_of(path)?, &["show", &format!("HEAD:./{name}")])?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -1831,6 +1841,28 @@ mod tests {
         assert!(!id.is_empty());
         assert_eq!(super::status(root).unwrap().files, []);
         assert!(!commit(&canonical, "nothing").unwrap_err().is_empty());
+    }
+
+    #[test]
+    fn reads_the_committed_text_apart_from_the_staged() {
+        let Some(dir) = repo() else {
+            eprintln!("git isn't available: skipped");
+            return;
+        };
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let file = root.join("file.txt");
+        std::fs::write(&file, "one\nstaged\n").unwrap();
+        stage(&root, &["file.txt"]).unwrap();
+        std::fs::write(&file, "one\nworking\n").unwrap();
+        assert_eq!(staged_text(&file).as_deref(), Some("one\nstaged\n"));
+        assert_eq!(committed_text(&file).as_deref(), Some("one\ntwo\n"));
+        std::fs::write(root.join("new.txt"), "x").unwrap();
+        stage(&root, &["new.txt"]).unwrap();
+        assert_eq!(
+            committed_text(&root.join("new.txt")),
+            None,
+            "staged, never committed"
+        );
     }
 
     #[test]

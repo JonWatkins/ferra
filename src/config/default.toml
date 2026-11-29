@@ -95,9 +95,13 @@ statusline-style = "vscode"
 # Minimum lines kept visible above/below the cursor when scrolling.
 scroll-off = 5
 # Show git changes: bars in the gutter for added, changed and removed lines
-# (against what's staged, as VS Code does), ]c and [c to jump between them,
-# and the branch in the status line ("git" in statusline-layout).
+# (against git-base), ]c and [c to jump between them, and the branch in the
+# status line ("git" in statusline-layout).
 git = true
+# What git changes are against: "staged" (what's staged, as VS Code does, so
+# staging a change takes its bar away) or "head" (the last commit, so staged
+# changes keep theirs until they're committed).
+git-base = "staged"
 # Show who last changed the cursor's line, and when, after it in grey, once
 # the cursor rests there in normal mode (:git_blame turns it on and off).
 git-blame = true
