@@ -166,9 +166,7 @@ mod tests {
         assert!(inbox.next(Some(Duration::from_millis(5))).is_none());
         assert!(inbox.try_next().is_none());
         sender.send(Arrival::Wake).unwrap();
-        sender
-            .send(Arrival::Input(Event::FocusGained))
-            .unwrap();
+        sender.send(Arrival::Input(Event::FocusGained)).unwrap();
         assert!(matches!(inbox.next(None), Some(Arrival::Wake)));
         assert!(matches!(
             inbox.try_next(),

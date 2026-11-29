@@ -10,11 +10,11 @@
 //! with why the turn stopped. The agent asks things of the editor too:
 //! permission for a tool call, a file's text.
 
+use crate::wake::Sender;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use crate::wake::Sender;
 use std::thread;
 
 use serde_json::{Value, json};

@@ -34,11 +34,11 @@
 //!   three minutes (VS Code's limit): then it stays, stopped, until
 //!   `:lsp-restart`, which also forgets the stops.
 
+use crate::wake::Sender;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use crate::wake::Sender;
 use std::thread;
 
 use serde_json::{Value, json};
