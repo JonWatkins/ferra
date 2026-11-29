@@ -151,7 +151,8 @@ pub struct EditorOptions {
     /// code actions there, once the cursor rests.
     pub code_action_sign: bool,
     /// Check open files for changes made by other programs every second
-    /// (as well as on focus, buffer switches and `:checktime`).
+    /// (as well as on focus, buffer switches, `:checktime` and before each of
+    /// the agent's tool calls, which check whatever this says).
     pub watch_files: bool,
     /// The encoding for files that aren't UTF-8 and have no byte-order mark.
     pub fallback_encoding: FallbackEncoding,
