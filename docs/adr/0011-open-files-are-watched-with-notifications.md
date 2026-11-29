@@ -11,3 +11,4 @@ We watch folders rather than files because a save that writes a new file and ren
 - Network filesystems may send nothing. Focus coming back, switching buffers and `:checktime` still check there, as before.
 - A change heard while a reload can't land (mid-insert, an operator pending) waits without waking the loop, and is checked after the next key that leaves the editor resting.
 - Only the event loop watches (`App::watch_files`); tests that drive the app check by hand unless they start it.
+- The open files' repository folders (`.git`, each on its own) are watched the same way, in a watch of their own, so git staging, committing or switching branches elsewhere has its state (staged text, status, branch) read again a moment later rather than on focus. So that the editor doesn't hear itself, reading git never writes (`GIT_OPTIONAL_LOCKS=0`: `git status` doesn't refresh the index); its own actions are heard, at the cost of one more read.

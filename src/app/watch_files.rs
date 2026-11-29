@@ -14,9 +14,23 @@
 //! the sources are looked at after every key), so a long insert doesn't
 //! wake the loop.
 //!
+//! The repository folders (`.git`) of the open files are watched too, in a
+//! watch of their own, so staging, committing or switching branches in
+//! another terminal, the agent's shell or the terminal panel is seen
+//! [`SETTLE`] later: git's state is read again (`Editor::git_refresh_all`,
+//! the staged text, the status and the branch), as on focus. That doesn't
+//! change any buffer's text, so it doesn't wait for the editor to rest.
+//! Only that folder, not those inside it: the index, `HEAD`,
+//! `COMMIT_EDITMSG` and `FETCH_HEAD` are written there, and the objects
+//! never matter. Reading git never writes there (`GIT_OPTIONAL_LOCKS`), so
+//! the editor doesn't hear itself; an action of its own (`s` in Source
+//! Control) is heard, and costs one more read.
+//!
 //! While some folder can't be watched (the system's limit, or it isn't
 //! there yet), the files are looked at every [`POLL`] instead, as they all
-//! were before notifications, and the folders tried again.
+//! were before notifications, and the folders tried again. A repository
+//! folder that can't be watched is only tried again: git's state is still
+//! read on focus, saving and leaving the terminal panel.
 //!
 //! Only the event loop watches ([`App::watch_files`]), so tests that drive
 //! the app check by hand, unless they ask for it.
@@ -37,6 +51,10 @@ pub(super) struct Watching {
     folders: FolderWatch,
     /// A change was heard: when to check.
     heard: Option<Instant>,
+    /// The open files' repository folders (`.git`).
+    git: FolderWatch,
+    /// Git was heard changing one: when to read it again.
+    git_heard: Option<Instant>,
     /// When to look and try the folders that failed again, while some did.
     next_poll: Instant,
 }
@@ -48,18 +66,26 @@ impl App {
         self.watching = Some(Watching {
             folders: FolderWatch::new(),
             heard: None,
+            git: FolderWatch::new(),
+            git_heard: None,
             next_poll: Instant::now() + POLL,
         });
     }
 
-    /// When the files are next to be checked, if the check could land.
+    /// When the files are next to be checked (if the check could land), or
+    /// git read again.
     pub(super) fn watch_due(&self) -> Option<Instant> {
         let watching = self.watching.as_ref()?;
-        if !self.editor.options.watch_files || !self.can_reload() {
+        if !self.editor.options.watch_files {
             return None;
         }
-        let poll = (!watching.folders.complete()).then_some(watching.next_poll);
-        [watching.heard, poll].into_iter().flatten().min()
+        let incomplete = !watching.folders.complete() || !watching.git.complete();
+        let poll = incomplete.then_some(watching.next_poll);
+        let files = self.can_reload().then_some(watching.heard).flatten();
+        [files, watching.git_heard, poll]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Watches the folders that matter now, takes in what was heard, and
@@ -71,26 +97,41 @@ impl App {
         };
         if !self.editor.options.watch_files {
             watching.folders.watch(Default::default());
+            watching.git.watch(Default::default());
             watching.heard = None;
+            watching.git_heard = None;
             return false;
         }
         watching.folders.watch(self.editor.watched_folders());
+        watching.git.watch(self.editor.git_folders());
         let now = Instant::now();
         if watching.folders.heard() && watching.heard.is_none() {
             watching.heard = Some(now + SETTLE);
         }
-        let polled = !watching.folders.complete() && now >= watching.next_poll;
-        if polled {
+        if watching.git.heard() && watching.git_heard.is_none() {
+            watching.git_heard = Some(now + SETTLE);
+        }
+        let files_incomplete = !watching.folders.complete();
+        let polling = (files_incomplete || !watching.git.complete()) && now >= watching.next_poll;
+        if polling {
             watching.folders.retry();
+            watching.git.retry();
             watching.next_poll = now + POLL;
         }
-        let due = polled || watching.heard.is_some_and(|due| now >= due);
+        let git_due = watching.git_heard.is_some_and(|due| now >= due);
+        if git_due {
+            watching.git_heard = None;
+            self.editor.git_refresh_all();
+        }
+        let changed = git_due;
+        let heard = self.watching.as_ref().and_then(|w| w.heard);
+        let due = (polling && files_incomplete) || heard.is_some_and(|due| now >= due);
         if !due || !self.can_reload() {
-            return false;
+            return changed;
         }
         if let Some(watching) = &mut self.watching {
             watching.heard = None;
         }
-        self.check_files_while_idle()
+        self.check_files_while_idle() || changed
     }
 }

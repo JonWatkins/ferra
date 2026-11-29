@@ -19,8 +19,10 @@
 //! `!`); `stage`, `unstage` (`restore --staged`, or `rm --cached` before the
 //! first commit), `discard` (`restore`, or `clean` for an untracked file) and
 //! `commit` run git and return its own error message. The editor reads the
-//! status with the staged text (on open, save, focus and leaving the terminal
-//! panel) and when Source Control is shown, and after every action.
+//! status with the staged text (on open, save, focus, leaving the terminal
+//! panel and, with `watch-files`, when git's heard changing the repository
+//! folder, `git_dir`) and when Source Control is shown, and after every
+//! action. Reading never writes (`GIT_OPTIONAL_LOCKS=0`), so it isn't heard.
 //! `git_tree_marks` gives the file tree each changed file's letter by path, and
 //! `•` for the folders above it.
 
@@ -34,7 +36,7 @@ use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
 /// A diff that takes longer than this gives up with what it has.
 const DIFF_DEADLINE: Duration = Duration::from_millis(50);
 
-/// Runs `git` in `dir`. Its stdout, if it succeeded.
+/// Runs `git` in `dir` to read something. Its stdout, if it succeeded.
 fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let output = Command::new("git")
         .arg("-C")
@@ -44,6 +46,10 @@ fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
         .stderr(Stdio::null())
         // A repository's config can't make reading it ask for anything.
         .env("GIT_TERMINAL_PROMPT", "0")
+        // Reading doesn't write: `git status` would otherwise refresh the
+        // index, which the editor hears as git having changed something
+        // (see `git_dir`) and reads again.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
         .ok()?;
     output.status.success().then_some(output.stdout)
@@ -111,6 +117,21 @@ pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     let bytes = git(dir, &["rev-parse", "--show-toplevel"])?;
     let root = PathBuf::from(String::from_utf8_lossy(&bytes).trim());
     Some(std::fs::canonicalize(&root).unwrap_or(root))
+}
+
+/// The repository folder (`.git`, or a worktree's own) of the repository
+/// the file or folder at `path` is in: where the index and `HEAD` are, so
+/// where a change git makes (staging, committing, switching branches) is
+/// written.
+pub fn git_dir(path: &Path) -> Option<PathBuf> {
+    let dir = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        dir_of(path)?
+    };
+    let bytes = git(&dir, &["rev-parse", "--absolute-git-dir"])?;
+    let dir = PathBuf::from(String::from_utf8_lossy(&bytes).trim());
+    Some(std::fs::canonicalize(&dir).unwrap_or(dir))
 }
 
 /// A changed file, as `git status` sees it.
