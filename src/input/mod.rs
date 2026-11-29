@@ -92,6 +92,9 @@ pub struct InputHandler {
     awaiting_register: bool,
     /// Display text of the last completed sequence (e.g. `"a2d`).
     last_sequence: String,
+    /// The keys of the last sequence that ran a command, without its count
+    /// or register (the `dd` of `"a2dd`).
+    last_keys: Vec<KeyPress>,
     /// Keys kept on display while an operator or `f`-style command waits.
     held: String,
     /// A command waiting for its character argument (after `f`, `t`, `r`).
@@ -194,6 +197,7 @@ impl InputHandler {
                     char_arg: None,
                 };
                 self.last_sequence = self.typed_display();
+                self.last_keys = self.pending.clone();
                 self.reset();
                 vec![outcome]
             }
@@ -248,6 +252,7 @@ impl InputHandler {
                 char_arg: None,
             };
             self.last_sequence = self.typed_display();
+            self.last_keys = self.pending.clone();
             self.reset();
             return vec![outcome];
         }
@@ -288,6 +293,12 @@ impl InputHandler {
         self.count = None;
         self.register = None;
         self.awaiting_register = false;
+    }
+
+    /// The keys that ran the last command, in key notation (`<CR>`, `gg`),
+    /// for a command that's told which of its bindings ran it.
+    pub fn last_keys(&self) -> String {
+        self.last_keys.iter().map(ToString::to_string).collect()
     }
 
     /// Keeps the last completed sequence on display, after anything already
