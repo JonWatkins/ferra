@@ -850,7 +850,7 @@ They follow your edits as you type.
 | Keys / command | Action |
 |----------------|--------|
 | `]c` `[c` | Next / previous change (with a count, that many on) |
-| `:git_refresh` | Read what's staged again (also done on save, when the terminal regains focus, and on leaving the terminal panel) |
+| `:git_refresh` | Read what's staged again (also done on save, when the terminal regains focus, on leaving the terminal panel and, with `watch-files`, as soon as git's heard changing the repository) |
 
 The status line shows the branch and the file's changed lines (`⎇ main
 +1 ~1 -1`); it's the `git` element of `statusline-layout`.
@@ -1151,8 +1151,10 @@ that buffer. On a network filesystem the system may not say, so focus and
 switching buffers are what notice there. A buffer without unsaved changes reloads itself,
 keeping the cursor and marks (`u` undoes the reload). One with unsaved
 changes keeps them and warns you: `:e!` loads the new version, `:w!` keeps
-yours. `watch-files = false` leaves it to focus, buffer switches and
-`:checktime`.
+yours. Git is listened for the same way: staging, committing or switching
+branches in another terminal shows in the gutter, the status line and
+Source Control a moment later. `watch-files = false` leaves it to focus,
+buffer switches and `:checktime`.
 
 Search patterns use Rust [regex syntax](https://docs.rs/regex/latest/regex/#syntax),
 plus Vim's `\<` and `\>` word boundaries. Case is "smart" by default

@@ -2,15 +2,18 @@
 //! changes against it (for the gutter, `]c`/`[c` and the status line), and
 //! the branch.
 //!
-//! The staged text is read when a file opens, after it's saved, and when
-//! the terminal comes back into focus (git may have run meanwhile); the
-//! changes are diffed again before drawing whenever the text has changed
-//! since. `git = false` turns it all off.
+//! The staged text is read when a file opens, after it's saved, when the
+//! terminal comes back into focus (git may have run meanwhile) and, with
+//! `watch-files`, when git's heard writing the repository folder
+//! (`git_folders`, watched by `app/watch_files.rs`); the changes are diffed
+//! again before drawing whenever the text has changed since. `git = false`
+//! turns it all off.
 //!
 //! `editor/git.rs` keeps each open file's staged text and hunks, and the
 //! branch. The staged text is read when a file opens or is saved (the app
-//! passes events to `git_saw`), when the terminal regains focus, and when
-//! leaving the terminal panel (git may have run in either); the hunks are
+//! passes events to `git_saw`), when the terminal regains focus, when
+//! leaving the terminal panel (git may have run in either), and when git
+//! changes the repository folder (`.git`) while it's watched; the hunks are
 //! diffed again before drawing for buffers whose edit count changed. The editor
 //! pane draws a hunk's mark in the gutter's padding after the line number
 //! (`git_mark`), `]c`/`[c` jump between hunks, and the status line's `git`
@@ -47,6 +50,8 @@ pub struct GitState {
     /// The repository's changes (for the Source Control view and the
     /// file tree), read with `git status`.
     status: Option<RepoStatus>,
+    /// That repository's folder (`.git`).
+    status_git_dir: Option<std::path::PathBuf>,
     /// The Source Control view's selected row and first row shown.
     selected: usize,
     pub scroll: std::cell::Cell<usize>,
@@ -115,6 +120,8 @@ struct GitFile {
     conflicts: Vec<Conflict>,
     /// The edit count the hunks were made at.
     made_at: Option<u64>,
+    /// Its repository's folder (`.git`), watched for git changing it.
+    git_dir: Option<std::path::PathBuf>,
 }
 
 impl Editor {
@@ -130,10 +137,25 @@ impl Editor {
             return;
         };
         let base = git::staged_text(&path);
+        let git_dir = git::git_dir(&path);
         self.git.branch = git::branch(&path).or_else(|| self.git.branch.take());
         let file = self.git.files.entry(id).or_default();
         file.base = base;
+        file.git_dir = git_dir;
         file.made_at = None;
+    }
+
+    /// The repository folders (`.git`) of the open files and of the
+    /// repository Source Control shows: where git writes when it stages,
+    /// commits or switches branches, so where `watch-files` listens for it.
+    pub fn git_folders(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
+        if !self.options.git {
+            return Default::default();
+        }
+        let files = std::iter::once(&self.document)
+            .chain(&self.background)
+            .filter_map(|d| self.git.files.get(&d.id())?.git_dir.clone());
+        files.chain(self.git.status_git_dir.clone()).collect()
     }
 
     /// The repository's changes, again: the one the current file's in, or
@@ -154,6 +176,7 @@ impl Editor {
         // still there; else the same row, as near as there is.
         let before = self.git_selected_file();
         self.git.status = dir.and_then(|d| git::status(&d));
+        self.git.status_git_dir = self.git.status.as_ref().and_then(|s| git::git_dir(&s.root));
         self.git.ahead_behind = self
             .git
             .status

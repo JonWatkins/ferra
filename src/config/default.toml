@@ -228,6 +228,7 @@ code-action-sign = false
 # tool editing alongside you) as the system reports them, while you're idle
 # in normal mode, not only when the terminal regains focus. Unmodified
 # buffers reload (u brings back what was there); modified ones get a warning.
+# Git staging, committing or switching branches elsewhere shows straight away.
 watch-files = true
 
 # What the active window's status line shows, left, center and right.

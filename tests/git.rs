@@ -1276,3 +1276,87 @@ fn the_git_views_diff_is_syntax_coloured() {
         }
     }
 }
+
+/// Updates the app (as the event loop does each time it's woken) until
+/// `done`, for up to a few seconds. Whether it got there.
+fn update_until(app: &mut ferra::App, done: impl Fn(&mut ferra::App) -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < until {
+        app.update();
+        if done(app) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn staging_elsewhere_shows_while_the_editor_watches() {
+    let Some(dir) = repo() else {
+        return;
+    };
+    let path = dir.path().join("code.txt");
+    let mut app = app();
+    app.watch_files();
+    keys(&mut app, &format!(":e {}<CR>", path.display()));
+    keys(&mut app, "ccONE<Esc>:w<CR>");
+    app.update();
+    assert!(render(&mut app, 60, 10).rows[0].contains("▎ONE"));
+    // `git add` in another terminal, the editor still in focus.
+    assert!(git(dir.path(), &["add", "code.txt"]));
+    assert!(
+        update_until(&mut app, |app| !render(app, 60, 10).rows[0].contains('▎')),
+        "staged: no change"
+    );
+    // Even mid-insert: it changes no text.
+    keys(&mut app, "jA!<Esc>:w<CR>i");
+    assert!(git(dir.path(), &["add", "code.txt"]));
+    assert!(
+        update_until(&mut app, |app| !render(app, 60, 10).rows[1].contains('▎')),
+        "staged while inserting"
+    );
+}
+
+#[test]
+fn switching_branches_elsewhere_shows_while_the_editor_watches() {
+    let Some(dir) = repo() else {
+        return;
+    };
+    let mut app = app();
+    app.watch_files();
+    keys(
+        &mut app,
+        &format!(":e {}<CR>", dir.path().join("code.txt").display()),
+    );
+    app.update();
+    assert!(git(dir.path(), &["switch", "-q", "-c", "elsewhere"]));
+    assert!(update_until(&mut app, |app| render(app, 60, 10)
+        .rows
+        .join("\n")
+        .contains("⎇ elsewhere")));
+}
+
+#[test]
+fn reading_git_leaves_the_index_alone() {
+    let Some(dir) = repo() else {
+        return;
+    };
+    // Touched but not changed: `git status` would write the index to note
+    // it's the same, which the editor would hear as git changing it.
+    let path = dir.path().join("code.txt");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let index = dir.path().join(".git").join("index");
+    let before = std::fs::metadata(&index).unwrap().modified().unwrap();
+    let mut app = app();
+    keys(&mut app, &format!(":e {}<CR>", path.display()));
+    app.handle_focus_gained();
+    let after = std::fs::metadata(&index).unwrap().modified().unwrap();
+    assert_eq!(before, after);
+}
