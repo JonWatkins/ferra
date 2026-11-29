@@ -1370,10 +1370,14 @@ impl Editor {
         if !saved.is_empty() {
             self.plugin_views_saw(crate::events::EventKind::AfterSave);
         }
-        for path in saved {
-            self.sidebar_saw_save(&path);
-            self.git_saw(&crate::events::Event::AfterSave { path });
+        for path in &saved {
+            self.sidebar_saw_save(path);
         }
+        let saves: Vec<_> = saved
+            .into_iter()
+            .map(|path| crate::events::Event::AfterSave { path })
+            .collect();
+        self.git_saw(&saves);
         let mut note = String::new();
         if left.len() == ids_count && ids_count > 0 {
             note.push_str(". Not saved, as the user has unsaved changes there too");
