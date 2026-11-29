@@ -23,7 +23,9 @@
 //! focus in a picker or mid-insert too, so files the agent makes
 //! show as it makes them. Nor does noticing a repository made since the
 //! open files were opened (`git init` in their folder, which is watched):
-//! git's read again and its folder watched from then on.
+//! git's read again and its folder watched from then on. A `.git` git
+//! can't read is looked at once, not on every change heard, until it
+//! changes (a `.git` folder's watched for that) or git's read on focus.
 //!
 //! The repository folders (`.git`) of the open files are watched too, in a
 //! watch of their own, so staging, committing or switching branches in

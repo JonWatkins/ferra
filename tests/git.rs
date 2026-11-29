@@ -1371,6 +1371,38 @@ fn a_repository_made_after_a_file_opened_is_noticed() {
 }
 
 #[test]
+fn a_repository_git_cant_read_is_looked_for_once_not_on_every_change() {
+    // A `.git` naming a gitdir that isn't there: it looks like a
+    // repository, but git refuses it.
+    let dir = not_yet_a_repo();
+    let dotgit = dir.path().join(".git");
+    std::fs::write(&dotgit, "gitdir: /nowhere/at/all\n").unwrap();
+    let mut app = app();
+    keys(
+        &mut app,
+        &format!(":e {}<CR>", dir.path().join("code.txt").display()),
+    );
+    assert!(app.editor_mut().git_notice_new_repos(), "looked once");
+    // The agent writing a file at a time: each change heard asks again.
+    for _ in 0..3 {
+        assert!(!app.editor_mut().git_notice_new_repos(), "not again");
+    }
+    // Until the `.git` changes...
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&dotgit)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert!(app.editor_mut().git_notice_new_repos(), "changed");
+    assert!(!app.editor_mut().git_notice_new_repos());
+    // ...or git's read again on focus.
+    app.handle_focus_gained();
+    assert!(app.editor_mut().git_notice_new_repos(), "after focus");
+}
+
+#[test]
 fn the_agents_saves_read_git_again_as_the_users_do() {
     let dir = not_yet_a_repo();
     let path = dir.path().join("code.txt");
