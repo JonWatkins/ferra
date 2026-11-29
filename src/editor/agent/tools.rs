@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::core::{Position, Range};
 use crate::editor::lsp::{ActionList, LspFeature, LspQuery, LspRequest, Reply};
-use crate::editor::{DocumentId, Editor};
+use crate::editor::{Document, DocumentId, Editor};
 use crate::files::{FileError, absolute};
 
 /// A language server's answer to one of the agent's tool calls: what to
@@ -55,6 +55,19 @@ pub(in crate::editor) struct FailedSave {
     /// permissions). Fixing those changes the file's metadata, which a
     /// save takes for a change on disk; the same contents say it isn't.
     disk: Option<u64>,
+}
+
+impl AgentToolState {
+    /// Whether `document`'s file still holds what it did when the agent's
+    /// save failed for another reason than a change on disk: a change the
+    /// disk check sees then is only to its metadata (its permissions
+    /// fixed), not a conflict with the agent's unsaved edit.
+    pub(in crate::editor) fn failed_save_unchanged_on_disk(&self, document: &Document) -> bool {
+        self.save_failed
+            .get(&document.id())
+            .and_then(|failed| failed.disk)
+            .is_some_and(|disk| document.path().and_then(disk_hash) == Some(disk))
+    }
 }
 
 /// A hash of `path`'s contents, if it can be read.
@@ -1309,6 +1322,14 @@ impl Editor {
             .filter(|id| !before.contains_key(id))
             .collect();
         self.agent_tools.opened.extend(opened);
+        // Failed saves of buffers closed since are forgotten.
+        let open: HashSet<DocumentId> = std::iter::once(&self.document)
+            .chain(&self.background)
+            .map(|d| d.id())
+            .collect();
+        self.agent_tools
+            .save_failed
+            .retain(|id, _| open.contains(id));
         // Those the agent changed (opened for it, or edited since).
         let changed: Vec<(DocumentId, bool)> = std::iter::once(&self.document)
             .chain(&self.background)

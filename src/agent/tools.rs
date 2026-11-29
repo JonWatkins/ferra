@@ -720,8 +720,18 @@ mod tests {
         let first = done(call(&mut editor, 1, "edit_buffer", &args));
         lock(0o755);
         assert!(first.contains("Couldn't save"), "{first}");
+        // Fixing the permissions changed only the file's metadata: no
+        // conflict for the user (the idle or focus check, then the agent's).
+        let conflict = |editor: &Editor| {
+            editor
+                .message()
+                .is_some_and(|m| m.text.contains("changed on disk"))
+        };
+        editor.check_disk_changes();
+        assert!(!conflict(&editor), "{:?}", editor.message());
         let args = json!({"path": file, "old_text": "two", "new_text": "TWO"});
         let second = done(call(&mut editor, 2, "edit_buffer", &args));
+        assert!(!conflict(&editor), "{:?}", editor.message());
         for answer in [&first, &second] {
             assert!(!answer.contains("the user has unsaved changes"), "{answer}");
         }

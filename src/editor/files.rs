@@ -229,23 +229,24 @@ impl Editor {
     fn check_disk(&mut self, active: bool) -> Vec<DiskReport> {
         let fallback = self.options.fallback_encoding.0;
         let mut reports = Vec::new();
-        if active {
-            if let Some(report) = check_document(&mut self.document, fallback) {
-                if matches!(report, DiskReport::Reloaded(_)) {
-                    self.after_active_reload();
-                }
-                reports.push(report);
+        if active
+            && let Some(report) = check_document(&mut self.document, fallback, &self.agent_tools)
+        {
+            if matches!(report, DiskReport::Reloaded(_)) {
+                self.after_active_reload();
             }
+            reports.push(report);
         }
         for document in &mut self.background {
-            reports.extend(check_document(document, fallback));
+            reports.extend(check_document(document, fallback, &self.agent_tools));
         }
         reports
     }
 
     /// Checks the active buffer's file (after switching to it).
     pub(super) fn check_active_disk(&mut self) {
-        if let Some(report) = check_document(&mut self.document, self.options.fallback_encoding.0) {
+        let fallback = self.options.fallback_encoding.0;
+        if let Some(report) = check_document(&mut self.document, fallback, &self.agent_tools) {
             if matches!(report, DiskReport::Reloaded(_)) {
                 self.after_active_reload();
             }
@@ -339,10 +340,14 @@ enum DiskReport {
 }
 
 /// Reloads `document` if its file changed and it has no unsaved changes;
-/// otherwise notes the problem once.
+/// otherwise notes the problem once. A file whose contents are still what
+/// they were when the agent's save failed has had only its metadata
+/// changed (its permissions fixed): taken as it is, with nothing to say,
+/// so the agent's unsaved edit isn't shown to the user as a conflict.
 fn check_document(
     document: &mut Document,
     fallback: &'static crate::core::Encoding,
+    agent: &super::agent::AgentToolState,
 ) -> Option<DiskReport> {
     let name = document.name().into_owned();
     let report = match document.disk_state() {
@@ -352,6 +357,10 @@ fn check_document(
             Ok(None) => DiskReport::Deleted(name),
             Err(error) => DiskReport::Failed(error.to_string()),
         },
+        DiskState::Changed if agent.failed_save_unchanged_on_disk(document) => {
+            document.adopt_disk_state();
+            return None;
+        }
         DiskState::Changed => DiskReport::Conflict(name),
         DiskState::Deleted => DiskReport::Deleted(name),
     };
