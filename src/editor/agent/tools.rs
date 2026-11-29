@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::core::{Position, Range};
 use crate::editor::lsp::{ActionList, LspFeature, LspQuery, LspRequest, Reply};
 use crate::editor::{DocumentId, Editor};
-use crate::files::FileError;
+use crate::files::{FileError, absolute};
 
 /// A language server's answer to one of the agent's tool calls: what to
 /// tell it, and the buffers it changed (whose problems are waited for).
@@ -1020,20 +1020,38 @@ impl Editor {
     }
 
     /// The `create_file` tool: a new file with `text` (its folders made),
-    /// opened in a buffer (for its language server), not shown.
+    /// opened in a buffer (for its language server), not shown. A path the
+    /// user has open but not written (`:e new.rs`) gets the file too, and
+    /// its buffer the text straight away (so the problems waited for are
+    /// the new text's); not if they've typed in it, which would be left
+    /// over a file it isn't.
     pub fn agent_create_file(
         &mut self,
         path: &str,
         text: &str,
     ) -> Result<(String, Vec<DocumentId>), String> {
         let full = absolute(Path::new(path));
+        let open = self.find_open_path(&full);
+        if let Some(id) = open
+            && self.document_by_id(id).is_some_and(|d| d.is_modified())
+        {
+            return Err(format!(
+                "{path} is open in the editor with unsaved text: edit_buffer changes it"
+            ));
+        }
         crate::files::create_file(&full, text.as_bytes()).map_err(|e| match e {
             crate::files::FileError::Exists { .. } => {
                 format!("{path} already exists: edit_buffer changes it")
             }
             other => other.to_string(),
         })?;
-        let id = self.agent_buffer(&absolute(&full))?;
+        let id = match open {
+            Some(id) => {
+                self.reload_buffer(id)?;
+                id
+            }
+            None => self.agent_buffer(&full)?,
+        };
         Ok((format!("Created {}", named(path)), vec![id]))
     }
 
@@ -1813,35 +1831,6 @@ fn find_word(line: &str, word: &str, nth: usize) -> Option<usize> {
         return line.match_indices(word).nth(nth - 1).map(|(at, _)| at);
     }
     whole.get(nth - 1).copied()
-}
-
-/// A path made absolute (from the current folder), as servers give them.
-fn absolute(path: &Path) -> PathBuf {
-    let path = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir().unwrap_or_default().join(path)
-    };
-    if let Ok(real) = std::fs::canonicalize(&path) {
-        return real;
-    }
-    // Not there yet (a file to create, a move's target): its nearest folder
-    // that is, as the file system resolves it (`/tmp` is `/private/tmp` on
-    // macOS), and the rest as given, so it's written as files that exist are.
-    let mut rest = Vec::new();
-    let mut at = path.as_path();
-    while let Some(parent) = at.parent() {
-        rest.push(
-            at.file_name()
-                .map(std::ffi::OsStr::to_os_string)
-                .unwrap_or_default(),
-        );
-        if let Ok(real) = std::fs::canonicalize(parent) {
-            return rest.iter().rev().fold(real, |p, part| p.join(part));
-        }
-        at = parent;
-    }
-    path
 }
 
 /// A path the agent gave, as it's told back: relative to the project if
