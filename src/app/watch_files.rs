@@ -25,7 +25,11 @@
 //! open files were opened (`git init` in their folder, which is watched):
 //! git's read again and its folder watched from then on. A `.git` git
 //! can't read is looked at once, not on every change heard, until it
-//! changes (a `.git` folder's watched for that) or git's read on focus.
+//! changes (a `.git` folder's watched for that) or git's read again for
+//! another reason: on focus, on leaving the terminal panel, `:git_refresh`.
+//! What fixes it is often elsewhere (`git config --global --add
+//! safe.directory …` writes `~/.gitconfig`), and isn't heard: run in the
+//! terminal panel, it's seen on leaving the panel.
 //!
 //! The repository folders (`.git`) of the open files are watched too, in a
 //! watch of their own, so staging, committing or switching branches in

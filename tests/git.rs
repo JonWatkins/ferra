@@ -1403,6 +1403,42 @@ fn a_repository_git_cant_read_is_looked_for_once_not_on_every_change() {
 }
 
 #[test]
+fn a_repository_git_couldnt_read_is_read_on_leaving_the_terminal_panel() {
+    // `git config --global --add safe.directory …` in the terminal panel
+    // changes `~/.gitconfig`, not the `.git`. Here, the gitdir the `.git`
+    // names is made: the `.git` doesn't change either.
+    let dir = not_yet_a_repo();
+    let real = not_yet_a_repo();
+    if !init_and_commit(real.path()) {
+        return;
+    }
+    let gitdir = real.path().join(".git");
+    let named = dir.path().join("gitdir");
+    std::fs::write(
+        dir.path().join(".git"),
+        format!("gitdir: {}\n", named.display()),
+    )
+    .unwrap();
+    let mut app = app();
+    keys(
+        &mut app,
+        &format!(":e {}<CR>", dir.path().join("code.txt").display()),
+    );
+    assert!(app.editor_mut().git_notice_new_repos(), "looked once");
+    keys(&mut app, "ccONE<Esc>");
+    assert!(!render(&mut app, 60, 10).rows[0].contains("▎"), "unread");
+    keys(&mut app, "u");
+
+    app.editor_mut().set_mode(ferra::editor::Mode::Terminal);
+    std::fs::rename(&gitdir, &named).unwrap();
+    assert!(!app.editor_mut().git_notice_new_repos(), "not heard");
+    app.editor_mut().set_mode(ferra::editor::Mode::Normal);
+
+    keys(&mut app, "ccONE<Esc>");
+    assert!(render(&mut app, 60, 10).rows[0].contains("▎ONE"));
+}
+
+#[test]
 fn the_agents_saves_read_git_again_as_the_users_do() {
     let dir = not_yet_a_repo();
     let path = dir.path().join("code.txt");
