@@ -14,6 +14,13 @@
 //! the sources are looked at after every key), so a long insert doesn't
 //! wake the loop.
 //!
+//! The file tree doesn't wait: listing a folder again changes no buffer,
+//! so the tree is due [`SETTLE`] after a change is heard in any mode, with
+//! focus in the tree, a picker or mid-insert, so files the agent makes
+//! show as it makes them. Nor does noticing a repository made since the
+//! open files were opened (`git init` in their folder, which is watched):
+//! git's read again and its folder watched from then on.
+//!
 //! The repository folders (`.git`) of the open files are watched too, in a
 //! watch of their own, so staging, committing or switching branches in
 //! another terminal, the agent's shell or the terminal panel is seen
@@ -49,8 +56,11 @@ pub const POLL: Duration = Duration::from_secs(1);
 /// The watch, and when it's next due.
 pub(super) struct Watching {
     folders: FolderWatch,
-    /// A change was heard: when to check.
+    /// A change was heard: when to check the files.
     heard: Option<Instant>,
+    /// ...and when to list the tree's folders again and look for a new
+    /// repository (in any mode).
+    tree_heard: Option<Instant>,
     /// The open files' repository folders (`.git`).
     git: FolderWatch,
     /// Git was heard changing one: when to read it again.
@@ -66,6 +76,7 @@ impl App {
         self.watching = Some(Watching {
             folders: FolderWatch::new(),
             heard: None,
+            tree_heard: None,
             git: FolderWatch::new(),
             git_heard: None,
             next_poll: Instant::now() + POLL,
@@ -82,7 +93,7 @@ impl App {
         let incomplete = !watching.folders.complete() || !watching.git.complete();
         let poll = incomplete.then_some(watching.next_poll);
         let files = self.can_reload().then_some(watching.heard).flatten();
-        [files, watching.git_heard, poll]
+        [files, watching.tree_heard, watching.git_heard, poll]
             .into_iter()
             .flatten()
             .min()
@@ -99,14 +110,16 @@ impl App {
             watching.folders.watch(Default::default());
             watching.git.watch(Default::default());
             watching.heard = None;
+            watching.tree_heard = None;
             watching.git_heard = None;
             return false;
         }
         watching.folders.watch(self.editor.watched_folders());
         watching.git.watch(self.editor.git_folders());
         let now = Instant::now();
-        if watching.folders.heard() && watching.heard.is_none() {
-            watching.heard = Some(now + SETTLE);
+        if watching.folders.heard() {
+            watching.heard.get_or_insert(now + SETTLE);
+            watching.tree_heard.get_or_insert(now + SETTLE);
         }
         if watching.git.heard() && watching.git_heard.is_none() {
             watching.git_heard = Some(now + SETTLE);
@@ -123,7 +136,17 @@ impl App {
             watching.git_heard = None;
             self.editor.git_refresh_all();
         }
-        let changed = git_due;
+        // The tree, and a repository made since, don't wait for the editor
+        // to rest: they change no buffer's text.
+        let tree_due = watching.tree_heard.is_some_and(|due| now >= due);
+        if tree_due {
+            watching.tree_heard = None;
+        }
+        let mut changed = git_due;
+        if tree_due || (polling && files_incomplete) {
+            changed |= self.editor.refresh_tree_if_changed();
+            changed |= self.editor.git_notice_new_repos();
+        }
         let heard = self.watching.as_ref().and_then(|w| w.heard);
         let due = (polling && files_incomplete) || heard.is_some_and(|due| now >= due);
         if !due || !self.can_reload() {

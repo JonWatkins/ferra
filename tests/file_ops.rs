@@ -487,3 +487,82 @@ fn the_tree_shows_files_made_and_deleted_outside_ferra() {
         names(&app)
     );
 }
+
+/// The file tree's rows' names.
+fn tree_names(app: &App) -> Vec<String> {
+    app.editor()
+        .sidebar()
+        .unwrap()
+        .rows()
+        .iter()
+        .map(|r| r.name.clone())
+        .collect()
+}
+
+fn in_tree(app: &App, name: &str) -> bool {
+    tree_names(app).iter().any(|n| n == name)
+}
+
+/// Updates the app (as the event loop does each time it's woken) until
+/// `done`, for up to a few seconds. Whether it got there.
+fn update_until(app: &mut App, done: impl Fn(&App) -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < until {
+        app.update();
+        if done(app) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn files_made_elsewhere_show_in_the_tree_while_it_has_focus() {
+    let project = project(&[("a.txt", "a\n")]);
+    let mut app = app();
+    app.watch_files();
+    keys(&mut app, "<Space>e");
+    assert_eq!(app.editor().mode(), Mode::Sidebar);
+    app.update();
+    // As the agent makes them, while you watch the tree.
+    fs::write(project.path("b.txt"), "b\n").unwrap();
+    assert!(
+        update_until(&mut app, |app| in_tree(app, "b.txt")),
+        "{:?}",
+        tree_names(&app)
+    );
+    assert_eq!(app.editor().mode(), Mode::Sidebar, "focus stays");
+}
+
+#[test]
+fn the_tree_keeps_up_mid_insert_while_the_buffer_waits() {
+    let project = project(&[("a.txt", "one\n")]);
+    let mut app = app();
+    app.watch_files();
+    keys(&mut app, "<Space>e");
+    keys(&mut app, "<Space>e");
+    app.open(&project.path("a.txt"));
+    app.update();
+    keys(&mut app, "i");
+    fs::write(project.path("b.txt"), "b\n").unwrap();
+    fs::write(project.path("a.txt"), "two\n").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(project.path("a.txt"))
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert!(
+        update_until(&mut app, |app| in_tree(app, "b.txt")),
+        "{:?}",
+        tree_names(&app)
+    );
+    assert_eq!(text(&app), "one", "not reloaded mid-insert");
+    keys(&mut app, "<Esc>");
+    assert!(
+        update_until(&mut app, |app| text(app) == "two"),
+        "once it's over"
+    );
+}

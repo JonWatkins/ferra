@@ -1318,6 +1318,79 @@ fn staging_elsewhere_shows_while_the_editor_watches() {
     );
 }
 
+/// `code.txt` in a folder that isn't a repository yet.
+fn not_yet_a_repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("code.txt"), "one\ntwo\nthree\n").unwrap();
+    dir
+}
+
+/// Makes `dir` a repository with everything in it committed, as the agent's
+/// shell did. Whether git could.
+fn init_and_commit(dir: &Path) -> bool {
+    git(dir, &["init", "-q", "-b", "main"])
+        && git(dir, &["add", "."])
+        && git(
+            dir,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-m",
+                "x",
+            ],
+        )
+}
+
+#[test]
+fn a_repository_made_after_a_file_opened_is_noticed() {
+    let dir = not_yet_a_repo();
+    let mut app = app();
+    app.watch_files();
+    keys(
+        &mut app,
+        &format!(":e {}<CR>", dir.path().join("code.txt").display()),
+    );
+    app.update();
+    if !init_and_commit(dir.path()) {
+        return;
+    }
+    // Heard (its folder's watched), not only on focus or a save.
+    assert!(update_until(&mut app, |app| !app
+        .editor()
+        .git_folders()
+        .is_empty()
+        && app.editor().git_folders().iter().any(
+            |d| d.starts_with(std::fs::canonicalize(dir.path()).unwrap())
+        )));
+    keys(&mut app, "ccONE<Esc>");
+    assert!(render(&mut app, 60, 10).rows[0].contains("▎ONE"));
+}
+
+#[test]
+fn the_agents_saves_read_git_again_as_the_users_do() {
+    let dir = not_yet_a_repo();
+    let path = dir.path().join("code.txt");
+    let mut app = app();
+    keys(&mut app, &format!(":e {}<CR>", path.display()));
+    app.update();
+    if !init_and_commit(dir.path()) {
+        return;
+    }
+    // Not watched: only the save can tell git's base changed.
+    app.editor_mut()
+        .agent_edit_buffer(
+            &path.to_string_lossy(),
+            &[("two".into(), "TWO".into(), false)],
+        )
+        .unwrap();
+    app.update();
+    assert!(render(&mut app, 60, 10).rows[1].contains("▎TWO"));
+}
+
 #[test]
 fn switching_branches_elsewhere_shows_while_the_editor_watches() {
     let Some(dir) = repo() else {

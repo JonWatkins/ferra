@@ -27,6 +27,10 @@
 //! is in the table so it catches every switch, however made, before the
 //! draw.
 //!
+//! Events the sources raise (the agent's tools open and save files) are
+//! handed out after them, as a key's are, unless that would land
+//! mid-command: then the next key does.
+//!
 //! A panic in one source is caught on its own: the message line names it,
 //! and the others still run.
 
@@ -154,9 +158,18 @@ impl App {
     /// the module's docs). Public so tests can drive it. Returns whether
     /// anything changed that's shown.
     pub fn update(&mut self) -> bool {
-        update_all(self, SOURCES, |app, name, panic| {
+        let changed = update_all(self, SOURCES, |app, name, panic| {
             app.caught_panic(&format!("updating {name}"), panic);
-        })
+        });
+        // What the sources raised (the agent's tools opening and saving
+        // files) is heard now, not at the next key, unless that would land
+        // mid-command, as a reload waits: git reads a saved file's base,
+        // the tree lists it, hooks run.
+        let raised = self.editor.has_events() && self.can_reload();
+        if raised {
+            self.dispatch_events();
+        }
+        changed || raised
     }
 
     /// Sends the agent what the editor wants sent, and takes in what it

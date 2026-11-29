@@ -1261,6 +1261,7 @@ impl Editor {
         let ids_count = ids.len();
         let mut left = Vec::new();
         let mut failed = Vec::new();
+        let mut saved = Vec::new();
         for (id, unsaved) in changed {
             let Some(document) = self.document_by_id_mut(id) else {
                 continue;
@@ -1268,9 +1269,18 @@ impl Editor {
             let name = document.path().map(shown).unwrap_or_default();
             if unsaved {
                 left.push(name);
-            } else if let Err(error) = document.save(None, false) {
-                failed.push(format!("{name} ({error})"));
+            } else {
+                match document.save(None, false) {
+                    Ok(info) => saved.push(info.path),
+                    Err(error) => failed.push(format!("{name} ({error})")),
+                }
             }
+        }
+        // Saved as the user's saves are: the tree, git's base text (the
+        // gutter's marks), plugins and hooks hear of it.
+        for path in saved {
+            self.sidebar_saw_save(&path);
+            self.emit(crate::events::Event::AfterSave { path });
         }
         let mut note = String::new();
         if left.len() == ids_count && ids_count > 0 {
