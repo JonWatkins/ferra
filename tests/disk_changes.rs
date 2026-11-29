@@ -318,6 +318,50 @@ fn a_change_heard_mid_insert_lands_after_it() {
     assert_eq!(text(&app), "two", "as soon as it's over");
 }
 
+/// Watches `path`'s folder, goes where `go` takes focus, changes the file
+/// and expects the buffer to reload without leaving.
+fn reloads_with_focus_in(app: &mut App, path: &Path, go: &str, mode: ferra::editor::Mode) {
+    app.watch_files();
+    app.update();
+    keys(app, go);
+    assert_eq!(app.editor().mode(), mode);
+    change_externally(path, "two\n", 5);
+    assert!(update_until(app, |app| text(app) == "two"), "reloaded");
+    assert_eq!(app.editor().mode(), mode, "still there");
+}
+
+#[test]
+fn an_open_file_reloads_with_focus_in_the_tree() {
+    let (_dir, path, mut app) = setup("one\n");
+    reloads_with_focus_in(&mut app, &path, "<Space>e", ferra::editor::Mode::Sidebar);
+}
+
+#[test]
+fn an_open_file_reloads_with_focus_in_the_problems_panel() {
+    let (_dir, path, mut app) = setup("one\n");
+    reloads_with_focus_in(&mut app, &path, ":problems<CR>", ferra::editor::Mode::Panel);
+}
+
+#[test]
+fn an_open_file_reloads_with_focus_in_the_git_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let ok = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir.path())
+        .args(["init", "-q"])
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("git isn't available: skipped");
+        return;
+    }
+    let path = dir.path().join("notes.txt");
+    fs::write(&path, "one\n").unwrap();
+    let mut app = app_with_config("");
+    app.open(&path);
+    reloads_with_focus_in(&mut app, &path, "<Space>g", ferra::editor::Mode::Git);
+}
+
 #[test]
 fn a_file_opened_later_is_watched_too() {
     let (dir, _path, mut app) = setup("one\n");

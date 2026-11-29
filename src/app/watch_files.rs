@@ -9,14 +9,18 @@
 //! table, due then.
 //!
 //! The check only lands while the editor's resting (normal mode, no keys
-//! pending), never mid-insert or under a pending operator. A change heard
-//! while it isn't waits, not due (nothing could change that but a key, and
-//! the sources are looked at after every key), so a long insert doesn't
-//! wake the loop.
+//! pending), or while focus is somewhere keys don't edit a buffer: the
+//! agent's box, the terminal panel, the file tree, the git view, the
+//! Problems/Output panel (`App::can_reload`). Never mid-insert or under a
+//! pending operator, nor in a picker, the find box, a popup, an input box
+//! or the command line, where a reload could change what they act on. A
+//! change heard while it can't land waits, not due (nothing could change
+//! that but a key, and the sources are looked at after every key), so a
+//! long insert doesn't wake the loop.
 //!
 //! The file tree doesn't wait: listing a folder again changes no buffer,
 //! so the tree is due [`SETTLE`] after a change is heard in any mode, with
-//! focus in the tree, a picker or mid-insert, so files the agent makes
+//! focus in a picker or mid-insert too, so files the agent makes
 //! show as it makes them. Nor does noticing a repository made since the
 //! open files were opened (`git init` in their folder, which is watched):
 //! git's read again and its folder watched from then on.

@@ -1186,8 +1186,15 @@ impl App {
         // With VS Code's keys, insert mode is where the editor rests. Typing
         // in the agent's box or the terminal isn't in a buffer, so a reload
         // can't land mid-edit there (and that's when the agent or a command
-        // changes files).
-        let elsewhere = matches!(self.editor.mode(), Mode::Agent | Mode::Terminal);
+        // changes files). Nor do the file tree's keys, the git view's or
+        // the Problems/Output panel's: they move about or act at once, and
+        // whatever asks first (a name, a commit message, "discard?") is an
+        // input box or a popup, which waits. A key they're still waiting
+        // for (`gg`) isn't idle input, so that waits too.
+        let elsewhere = matches!(
+            self.editor.mode(),
+            Mode::Agent | Mode::Terminal | Mode::Sidebar | Mode::Git | Mode::Panel
+        );
         self.is_idle()
             || ((self.editor.resting() || elsewhere)
                 && self.input.is_idle()
