@@ -196,9 +196,18 @@ impl FileStatus {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread has asked for `status`: what tests count
+    /// to check a batch of saves reads it once.
+    pub static STATUS_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The changes in the repository `dir` is in (untracked files listed one by
 /// one), or `None` outside a repository.
 pub fn status(dir: &Path) -> Option<RepoStatus> {
+    #[cfg(test)]
+    STATUS_RUNS.with(|n| n.set(n.get() + 1));
     let root = repo_root(dir)?;
     let bytes = git(&root, &["status", "--porcelain=v1", "-z", "-uall"])?;
     let text = String::from_utf8_lossy(&bytes);

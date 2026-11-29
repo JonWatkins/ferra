@@ -759,20 +759,35 @@ impl Editor {
         self.git_gui_reload();
     }
 
-    /// After an event: an opened or saved file's staged text, again.
-    pub fn git_saw(&mut self, event: &Event) {
-        let path = match event {
-            Event::Opened { path } | Event::AfterSave { path } => path,
-            _ => return,
-        };
-        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let id = self.buffers().iter().map(|b| b.id).find(|&id| {
-            self.document_by_id(id)
-                .and_then(|d| d.path())
-                .and_then(|p| std::fs::canonicalize(p).ok())
-                .is_some_and(|p| p == path)
-        });
-        if let Some(id) = id {
+    /// After a batch of events: each opened or saved file's base text
+    /// (`git-base`) again, then the repository's status once. `git status`
+    /// is for the whole repository, so a `:wa` or an agent's rename saving
+    /// 30 files reads it once, not 30 times, on the loop's thread.
+    pub fn git_saw(&mut self, events: &[Event]) {
+        let paths: Vec<std::path::PathBuf> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Opened { path } | Event::AfterSave { path } => {
+                    Some(std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let ids: Vec<DocumentId> = self
+            .buffers()
+            .iter()
+            .map(|b| b.id)
+            .filter(|&id| {
+                self.document_by_id(id)
+                    .and_then(|d| d.path())
+                    .and_then(|p| std::fs::canonicalize(p).ok())
+                    .is_some_and(|p| paths.contains(&p))
+            })
+            .collect();
+        for id in ids {
             self.git_refresh(id);
         }
         self.git_refresh_status();
@@ -1380,6 +1395,67 @@ mod tests {
             .unwrap();
         editor.update_git_changes();
         assert_eq!(editor.git_hunks(id), []);
+    }
+
+    #[test]
+    fn a_batch_of_saves_reads_each_base_and_the_status_once() {
+        let Some(dir) = crate::git::tests_support::repo() else {
+            eprintln!("git isn't available: skipped");
+            return;
+        };
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("two.txt"), "a\n").unwrap();
+        crate::git::stage(&root, &["two.txt"]).unwrap();
+        let mut editor = Editor::default();
+        editor.open(&root.join("two.txt")).unwrap();
+        let two = editor.document.id();
+        editor.open(&root.join("file.txt")).unwrap();
+        let file = editor.document.id();
+        editor.git_refresh(two);
+        editor.git_refresh(file);
+        editor.update_git_changes();
+        assert_eq!(editor.git_hunks(file), []);
+
+        // Both changed and staged behind the editor's back, then "saved".
+        for (name, text) in [("file.txt", "one\ntwo\nthree\n"), ("two.txt", "a\nb\n")] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        crate::git::stage(&root, &["file.txt", "two.txt"]).unwrap();
+        editor.document.insert_str("zero\n");
+        let runs = crate::git::STATUS_RUNS.with(|n| n.get());
+        editor.git_saw(&[
+            Event::AfterSave {
+                path: root.join("file.txt"),
+            },
+            Event::BufferChanged,
+            Event::AfterSave {
+                path: root.join("two.txt"),
+            },
+        ]);
+        assert_eq!(
+            crate::git::STATUS_RUNS.with(|n| n.get()),
+            runs + 1,
+            "status once"
+        );
+        editor.update_git_changes();
+        // The buffer's "zero\none\ntwo\n" against the new base: one line
+        // added, one removed.
+        assert_eq!(
+            editor.git_hunks(file).len(),
+            2,
+            "file.txt's base read again"
+        );
+        assert!(
+            !editor.git_hunks(two).is_empty(),
+            "two.txt's base read again"
+        );
+
+        editor.git_saw(&[Event::BufferChanged]);
+        assert_eq!(
+            crate::git::STATUS_RUNS.with(|n| n.get()),
+            runs + 1,
+            "nothing saved"
+        );
     }
 
     #[test]

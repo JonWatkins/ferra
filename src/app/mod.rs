@@ -1747,9 +1747,12 @@ impl App {
             if events.is_empty() {
                 return;
             }
+            // Git first, for the round's events together (one `git
+            // status`, however many files a `:wa` saved), so the hooks and
+            // plugins below see it read again as before.
+            self.editor.git_saw(&events);
             for event in events {
                 self.editor.plugin_views_saw(event.kind());
-                self.editor.git_saw(&event);
                 self.editor.plugin_saw(&event);
                 if let Err(error) = self.commands.fire(&event, &mut self.editor) {
                     self.editor.set_message(Message::error(error));
