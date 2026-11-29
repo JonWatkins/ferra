@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::core::{Position, Range};
 use crate::editor::lsp::{ActionList, LspFeature, LspQuery, LspRequest, Reply};
 use crate::editor::{DocumentId, Editor};
+use crate::files::FileError;
 
 /// A language server's answer to one of the agent's tool calls: what to
 /// tell it, and the buffers it changed (whose problems are waited for).
@@ -37,6 +38,32 @@ pub struct AgentToolState {
     pub(in crate::editor) code_actions: VecDeque<ActionList>,
     /// Language servers' answers to its tool calls, to send it.
     pub(in crate::editor) answers: Vec<AgentAnswer>,
+    /// Buffers the agent's own save failed for: unsaved, but not the
+    /// user's work, so its next change there tries the save again (unless
+    /// the user has edited them since). See `FailedSave`.
+    pub(in crate::editor) save_failed: HashMap<DocumentId, FailedSave>,
+}
+
+/// An agent's save that failed, for trying it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::editor) struct FailedSave {
+    /// The buffer's edit count then: a different one, and the user has
+    /// edited it since.
+    seq: u64,
+    /// A hash of the file's contents then, if they were still what the
+    /// buffer was read from (it failed for another reason, like
+    /// permissions). Fixing those changes the file's metadata, which a
+    /// save takes for a change on disk; the same contents say it isn't.
+    disk: Option<u64>,
+}
+
+/// A hash of `path`'s contents, if it can be read.
+fn disk_hash(path: &Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let bytes = std::fs::read(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    Some(hasher.finish())
 }
 
 /// At most this much of a selection goes with a prompt.
@@ -1163,12 +1190,21 @@ impl Editor {
         self.lsp_checks = checks;
     }
 
-    /// Each buffer's text (its edit count) and whether it had unsaved
-    /// changes, before the agent changes any.
+    /// Each buffer's text (its edit count) and whether it had the user's
+    /// unsaved changes, before the agent changes any. Those left unsaved
+    /// only by the agent's own failed save aren't the user's.
     fn agent_unsaved(&self) -> HashMap<DocumentId, (u64, bool)> {
         std::iter::once(&self.document)
             .chain(&self.background)
-            .map(|d| (d.id(), (d.buffer().edit_seq(), d.is_modified())))
+            .map(|d| {
+                let seq = d.buffer().edit_seq();
+                let agents = self
+                    .agent_tools
+                    .save_failed
+                    .get(&d.id())
+                    .is_some_and(|f| f.seq == seq);
+                (d.id(), (seq, d.is_modified() && !agents))
+            })
             .collect()
     }
 
@@ -1263,6 +1299,7 @@ impl Editor {
         let mut failed = Vec::new();
         let mut saved = Vec::new();
         for (id, unsaved) in changed {
+            let earlier = self.agent_tools.save_failed.get(&id).copied();
             let Some(document) = self.document_by_id_mut(id) else {
                 continue;
             };
@@ -1270,9 +1307,32 @@ impl Editor {
             if unsaved {
                 left.push(name);
             } else {
-                match document.save(None, false) {
-                    Ok(info) => saved.push(info.path),
-                    Err(error) => failed.push(format!("{name} ({error})")),
+                let seq = document.buffer().edit_seq();
+                let mut result = document.save(None, false);
+                // Its earlier save failed and only the file's metadata
+                // has changed since (its permissions fixed): saved.
+                if let (Err(FileError::ChangedOnDisk { path }), Some(FailedSave { disk, .. })) =
+                    (&result, earlier)
+                    && disk.is_some()
+                    && disk == disk_hash(path)
+                {
+                    result = document.save(None, true);
+                }
+                match result {
+                    Ok(info) => {
+                        self.agent_tools.save_failed.remove(&id);
+                        saved.push(info.path);
+                    }
+                    Err(error) => {
+                        let disk = match &error {
+                            FileError::ChangedOnDisk { .. } => None,
+                            _ => document.path().and_then(disk_hash),
+                        };
+                        self.agent_tools
+                            .save_failed
+                            .insert(id, FailedSave { seq, disk });
+                        failed.push(format!("{name} ({error})"));
+                    }
                 }
             }
         }

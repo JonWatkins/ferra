@@ -677,4 +677,63 @@ mod tests {
         let changes = done(call(&mut editor, 3, "buffer_changes", &json!({})));
         assert_eq!(changes, "No open file has unsaved changes");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_save_of_the_agents_is_tried_again_not_blamed_on_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        let path = locked.join("a.txt");
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        let file = path.to_str().unwrap();
+        let lock = |mode| {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode & 0o666)).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let mut editor = Editor::default();
+        lock(0o555);
+        let args = json!({"path": file, "old_text": "one", "new_text": "ONE"});
+        let first = done(call(&mut editor, 1, "edit_buffer", &args));
+        lock(0o755);
+        assert!(first.contains("Couldn't save"), "{first}");
+        let args = json!({"path": file, "old_text": "two", "new_text": "TWO"});
+        let second = done(call(&mut editor, 2, "edit_buffer", &args));
+        for answer in [&first, &second] {
+            assert!(!answer.contains("the user has unsaved changes"), "{answer}");
+        }
+        assert!(!second.contains("Couldn't save"), "{second}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ONE\nTWO\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_save_tried_again_keeps_a_change_made_on_disk_since() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        let path = locked.join("a.txt");
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        let file = path.to_str().unwrap();
+        let lock = |mode| {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode & 0o666)).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let mut editor = Editor::default();
+        lock(0o555);
+        let args = json!({"path": file, "old_text": "one", "new_text": "ONE"});
+        done(call(&mut editor, 1, "edit_buffer", &args));
+        lock(0o755);
+        std::fs::write(&path, "someone else's\ntwo\n").unwrap();
+        let args = json!({"path": file, "old_text": "two", "new_text": "TWO"});
+        let second = done(call(&mut editor, 2, "edit_buffer", &args));
+        assert!(second.contains("changed on disk"), "{second}");
+        assert!(!second.contains("the user has unsaved changes"), "{second}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "someone else's\ntwo\n"
+        );
+    }
 }
