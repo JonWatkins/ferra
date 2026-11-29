@@ -838,7 +838,10 @@ starts; the agent asks your permission to use them as for its own tools.
 In a git repository, the gutter marks what's changed since you last
 staged (`git add`), as VS Code's does: a green bar beside added lines, a
 blue one beside changed lines, and a red mark where lines were removed.
-They follow your edits as you type.
+They follow your edits as you type. To mark what's changed since the
+last commit instead, so staged changes keep their marks until they're
+committed, set `git-base = "head"` under `[editor]` (or `:set
+git-base=head`); `]c`, `[c` and the status line's counts follow it.
 
 ```text
    1▎fn main() {          (changed)
@@ -850,7 +853,7 @@ They follow your edits as you type.
 | Keys / command | Action |
 |----------------|--------|
 | `]c` `[c` | Next / previous change (with a count, that many on) |
-| `:git_refresh` | Read what's staged again (also done on save, when the terminal regains focus, on leaving the terminal panel and, with `watch-files`, as soon as git's heard changing the repository) |
+| `:git_refresh` | Read the gutter's base (what's staged, or `HEAD` with `git-base = "head"`) again (also done on save, when the terminal regains focus, on leaving the terminal panel and, with `watch-files`, as soon as git's heard changing the repository) |
 
 The status line shows the branch and the file's changed lines (`⎇ main
 +1 ~1 -1`); it's the `git` element of `statusline-layout`.

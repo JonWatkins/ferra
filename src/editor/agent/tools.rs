@@ -377,8 +377,9 @@ impl Editor {
 
     /// The `buffer_changes` tool: a unified diff of a file as the editor has
     /// it against the saved file (`against` "saved", the default) or against
-    /// git's staged text ("git", what the gutter shows). With no `path`,
-    /// every open file that has such changes.
+    /// git's base text ("git", what the gutter shows: staged, or `HEAD` with
+    /// `git-base = "head"`). With no `path`, every open file that has such
+    /// changes.
     pub fn agent_buffer_changes(
         &self,
         path: Option<&str>,
@@ -435,8 +436,12 @@ impl Editor {
             // The path as asked for (not where a link led), or as shown.
             let name = path.map_or_else(|| shown(full), str::to_string);
             let (base, old) = if git {
-                match crate::git::staged_text(full) {
-                    Some(base) => (base, format!("{name} (git, staged)")),
+                let against = match self.options.git_base {
+                    crate::config::GitBase::Staged => "staged",
+                    crate::config::GitBase::Head => "HEAD",
+                };
+                match self.git_base_text(full) {
+                    Some(base) => (base, format!("{name} (git, {against})")),
                     None => {
                         let in_repo = full.parent().and_then(crate::git::repo_root).is_some();
                         if in_repo {
@@ -478,9 +483,9 @@ impl Editor {
         if out.is_empty() {
             return Ok(match (path, git) {
                 (Some(_), false) => "No unsaved changes".into(),
-                (Some(_), true) => "No changes from git's staged text".into(),
+                (Some(_), true) => "No changes from git".into(),
                 (None, false) => "No open file has unsaved changes".into(),
-                (None, true) => "No open file has changes from git's staged text".into(),
+                (None, true) => "No open file has changes from git".into(),
             });
         }
         Ok(out.join("\n\n"))

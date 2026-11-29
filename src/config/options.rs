@@ -70,9 +70,12 @@ pub struct EditorOptions {
     pub sidebar_width: u16,
     /// The file tree reveals the file of each buffer switched to.
     pub tree_follows_buffer: bool,
-    /// Show git changes in the gutter (against what's staged) and the
+    /// Show git changes in the gutter (against `git_base`) and the
     /// branch in the status line.
     pub git: bool,
+    /// What the gutter's changes are against: what's staged, or the last
+    /// commit.
+    pub git_base: GitBase,
     /// Show who last changed the cursor's line, after it (with `git`).
     pub git_blame: bool,
     /// Use the mouse: click, drag to select, scroll (the terminal's own
@@ -408,6 +411,17 @@ pub enum StatuslineMode {
     Windows,
     /// One line at the bottom for the active window (`laststatus=3`).
     Global,
+}
+
+/// What a file's git changes (the gutter, `]c`/`[c`, the status line's
+/// counts) are against (`git-base`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitBase {
+    /// The index: changes not yet staged, as VS Code shows them.
+    Staged,
+    /// The last commit (`HEAD`): staged changes too.
+    Head,
 }
 
 /// How the status line looks.

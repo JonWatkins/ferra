@@ -1,5 +1,5 @@
-//! Git in the editor (`crate::git`): each open file's staged text, its
-//! changes against it (for the gutter, `]c`/`[c` and the status line), and
+//! Git in the editor (`crate::git`): each open file's base text (staged, or
+//! with `git-base = "head"` the last commit's), its changes against it (for the gutter, `]c`/`[c` and the status line), and
 //! the branch.
 //!
 //! The staged text is read when a file opens, after it's saved, when the
@@ -9,11 +9,12 @@
 //! again before drawing whenever the text has changed since. `git = false`
 //! turns it all off.
 //!
-//! `editor/git.rs` keeps each open file's staged text and hunks, and the
-//! branch. The staged text is read when a file opens or is saved (the app
+//! `editor/git.rs` keeps each open file's base text and hunks, and the
+//! branch. The base text is read when a file opens or is saved (the app
 //! passes events to `git_saw`), when the terminal regains focus, when
 //! leaving the terminal panel (git may have run in either), and when git
-//! changes the repository folder (`.git`) while it's watched; the hunks are
+//! changes the repository folder (`.git`) while it's watched (a commit
+//! moves `HEAD`), and for every open file when `git-base` is set; the hunks are
 //! diffed again before drawing for buffers whose edit count changed. The editor
 //! pane draws a hunk's mark in the gutter's padding after the line number
 //! (`git_mark`), `]c`/`[c` jump between hunks, and the status line's `git`
@@ -113,7 +114,8 @@ pub const GIT_VIEW_KEYS: [(&str, &str); 14] = [
 
 #[derive(Debug, Default)]
 struct GitFile {
-    /// The staged text (`None`: not in a repository, or untracked).
+    /// The text changes are against (`git-base`: the staged text or the
+    /// committed one; `None`: not in a repository, or not there).
     base: Option<String>,
     hunks: Vec<Hunk>,
     /// Merge conflicts in its text.
@@ -125,7 +127,8 @@ struct GitFile {
 }
 
 impl Editor {
-    /// Reads the staged text of buffer `id`'s file again (and the branch).
+    /// Reads the base text (`git-base`) of buffer `id`'s file again (and
+    /// the branch).
     pub fn git_refresh(&mut self, id: DocumentId) {
         if !self.options.git {
             return;
@@ -136,13 +139,22 @@ impl Editor {
         else {
             return;
         };
-        let base = git::staged_text(&path);
+        let base = self.git_base_text(&path);
         let git_dir = git::git_dir(&path);
         self.git.branch = git::branch(&path).or_else(|| self.git.branch.take());
         let file = self.git.files.entry(id).or_default();
         file.base = base;
         file.git_dir = git_dir;
         file.made_at = None;
+    }
+
+    /// The text of the file at `path` that its changes are against:
+    /// what's staged, or the last commit's (`git-base`).
+    pub fn git_base_text(&self, path: &std::path::Path) -> Option<String> {
+        match self.options.git_base {
+            crate::config::GitBase::Staged => git::staged_text(path),
+            crate::config::GitBase::Head => git::committed_text(path),
+        }
     }
 
     /// The repository folders (`.git`) of the open files and of the
@@ -660,7 +672,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Every open buffer's staged text, again.
+    /// Every open buffer's base text (`git-base`), again.
     pub fn git_refresh_all(&mut self) {
         let ids: Vec<DocumentId> = self.buffers().iter().map(|b| b.id).collect();
         for id in ids {
@@ -733,7 +745,7 @@ impl Editor {
         }
     }
 
-    /// Buffer `id`'s changes against what's staged.
+    /// Buffer `id`'s changes against its base (`git-base`).
     pub fn git_hunks(&self, id: DocumentId) -> &[Hunk] {
         if !self.options.git {
             return &[];
@@ -1263,6 +1275,37 @@ mod tests {
         assert_eq!(editor.document.cursor().row, 2);
         assert!(editor.goto_git_change(true, 1).is_err(), "no more below");
         assert!(editor.goto_git_change(false, 1).is_err(), "none above");
+    }
+
+    #[test]
+    fn git_base_head_keeps_staged_changes_marked() {
+        let Some(dir) = crate::git::tests_support::repo() else {
+            eprintln!("git isn't available: skipped");
+            return;
+        };
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("file.txt"), "one\ntwo\nthree\n").unwrap();
+        crate::git::stage(&root, &["file.txt"]).unwrap();
+        let mut editor = Editor::default();
+        editor.open(&root.join("file.txt")).unwrap();
+        let id = editor.document.id();
+        editor.git_refresh(id);
+        editor.update_git_changes();
+        assert_eq!(editor.git_hunks(id), [], "staged: no marks");
+
+        editor
+            .set_option("git-base", toml::Value::String("head".into()), false)
+            .unwrap();
+        editor.update_git_changes();
+        let hunks = editor.git_hunks(id);
+        assert_eq!(hunks.len(), 1, "against HEAD, read again when set");
+        assert_eq!((hunks[0].kind, hunks[0].start), (ChangeKind::Added, 2));
+
+        editor
+            .set_option("git-base", toml::Value::String("staged".into()), false)
+            .unwrap();
+        editor.update_git_changes();
+        assert_eq!(editor.git_hunks(id), []);
     }
 
     #[test]
