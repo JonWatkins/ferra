@@ -75,6 +75,11 @@ pub struct GitState {
     blame_asked: Option<BlameAt>,
     blame_job: Option<(BlameAt, std::sync::mpsc::Receiver<Option<git::Blame>>)>,
     blame_shown: Option<BlameAt>,
+    /// The `.git`s found above open files (or the current folder) that git
+    /// couldn't read (`safe.directory`, a broken `.git`, no git), and when
+    /// each was last changed: not tried again by `git_notice_new_repos`
+    /// until that changes or git's read again for another reason.
+    unreadable: HashMap<std::path::PathBuf, Option<std::time::SystemTime>>,
 }
 
 /// A line of a buffer, as its text was: (buffer, row, edit count).
@@ -167,18 +172,51 @@ impl Editor {
         let files = std::iter::once(&self.document)
             .chain(&self.background)
             .filter_map(|d| self.git.files.get(&d.id())?.git_dir.clone());
-        files.chain(self.git.status_git_dir.clone()).collect()
+        // A `.git` folder git couldn't read: a change in it (`git init`
+        // again) is heard, and git's read again.
+        let unreadable = self.git.unreadable.keys().filter(|d| d.is_dir()).cloned();
+        files
+            .chain(self.git.status_git_dir.clone())
+            .chain(unreadable)
+            .collect()
     }
 
     /// After a change in a watched folder: if a file that wasn't in a
     /// repository is now (`git init` run since it opened), or the folder
     /// ferra's in is, git's read again, and that repository's watched from
     /// then on. Returns whether it looked.
+    ///
+    /// A `.git` git can't read is remembered (`GitState::unreadable`) and
+    /// not tried again until it changes, so a folder the agent's writing
+    /// in doesn't run git for every open file on each change heard.
     pub fn git_notice_new_repos(&mut self) -> bool {
         if !self.options.git {
             return false;
         }
-        let file = std::iter::once(&self.document)
+        let new: Vec<_> = self
+            .git_repos_unread()
+            .into_iter()
+            .map(|git| {
+                let at = modified(&git);
+                (git, at)
+            })
+            .filter(|(git, at)| self.git.unreadable.get(git) != Some(at))
+            .collect();
+        if new.is_empty() {
+            return false;
+        }
+        self.git_refresh_all();
+        let still = self.git_repos_unread();
+        self.git
+            .unreadable
+            .extend(new.into_iter().filter(|(git, _)| still.contains(git)));
+        true
+    }
+
+    /// The `.git`s found above the open files git hasn't read a repository
+    /// for, and above the current folder while there's no status.
+    fn git_repos_unread(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
+        let files = std::iter::once(&self.document)
             .chain(&self.background)
             .filter(|d| {
                 self.git
@@ -187,14 +225,15 @@ impl Editor {
                     .is_none_or(|f| f.git_dir.is_none())
             })
             .filter_map(|d| d.path())
-            .any(git::looks_in_repo);
-        let folder = self.git.status.is_none()
-            && std::env::current_dir().is_ok_and(|d| git::looks_in_repo(&d));
-        if !file && !folder {
-            return false;
-        }
-        self.git_refresh_all();
-        true
+            .filter_map(git::found_repo);
+        let folder = self
+            .git
+            .status
+            .is_none()
+            .then(std::env::current_dir)
+            .and_then(Result::ok)
+            .and_then(|d| git::found_repo(&d));
+        files.chain(folder).collect()
     }
 
     /// The repository's changes, again: the one the current file's in, or
@@ -701,6 +740,9 @@ impl Editor {
 
     /// Every open buffer's base text (`git-base`), again.
     pub fn git_refresh_all(&mut self) {
+        // Asked for (focus, `:git_refresh`, git heard): those git couldn't
+        // read are tried again too.
+        self.git.unreadable.clear();
         let ids: Vec<DocumentId> = self.buffers().iter().map(|b| b.id).collect();
         for id in ids {
             self.git_refresh(id);
@@ -1268,6 +1310,11 @@ impl Editor {
         self.set_message(Message::info(format!("Change {index} of {hunks}")));
         Ok(())
     }
+}
+
+/// When the file or folder at `path` was last changed, if it's there.
+fn modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 #[cfg(test)]
