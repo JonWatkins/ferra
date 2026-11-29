@@ -32,7 +32,9 @@
 //!   answer's `Edits` are made by `apply_lsp_edits`: each file's in its
 //!   buffer, through `edit_document`, which makes them one undo step of
 //!   their own in any buffer (`Document::apply_edits`, the same as
-//!   formatting's); files that weren't open were opened in the background
+//!   formatting's), except the one the user's in insert mode in, where
+//!   they join the insert's step as Neovim's changes from outside do (with
+//!   Vim's keys: VS Code's typing has no insert to join); files that weren't open were opened in the background
 //!   (no jump, not shown, left modified). The message counts changes and
 //!   files, and the other files left unsaved.
 //! - Code actions: `<Space>a` asks for the cursor, or a visual selection's
@@ -889,19 +891,31 @@ impl Editor {
     }
 
     /// Makes `edits` (see [`Document::apply_edits`]) to buffer `id`, as one
-    /// undo step of their own. Returns whether there was such a buffer.
+    /// undo step of their own, unless the user's typing in it in insert
+    /// mode: then they join that insert's step. Returns whether there was
+    /// such a buffer.
     pub fn edit_document(
         &mut self,
         id: DocumentId,
         edits: Vec<(Position, Position, String)>,
     ) -> bool {
         let active = id == self.document.id();
+        // Mid-insert in the buffer, the edits join the insert's undo step,
+        // as a change from outside does in Neovim: `u` after `<Esc>` undoes
+        // what was typed and these together, not half the insert. (With
+        // VS Code's keys there's no insert to join: typing's steps are
+        // words, and these are one of their own.)
+        let mid_insert = active && self.mode() == Mode::Insert && !self.modeless();
         let Some(document) = self.document_by_id_mut(id) else {
             return false;
         };
-        document.commit();
+        if !mid_insert {
+            document.commit();
+        }
         document.apply_edits(edits);
-        document.commit();
+        if !mid_insert {
+            document.commit();
+        }
         if active && self.mode() != Mode::Insert {
             self.document.clamp_to_last_char();
         }

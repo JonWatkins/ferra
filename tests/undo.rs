@@ -115,3 +115,80 @@ fn undo_with_nothing_to_undo_shows_message() {
         "Already at oldest change"
     );
 }
+
+/// An app editing a file whose text is `text`, for the agent's tools to
+/// change. `toml` is merged over the default config.
+fn on_file(toml: &str, text: &str) -> (tempfile::TempDir, std::path::PathBuf, ferra::App) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, text).unwrap();
+    let mut app = common::app_with_config(toml);
+    app.editor_mut().open(&path).unwrap();
+    (dir, path, app)
+}
+
+/// The agent's `edit_buffer` replacing `old` with `new` in `path`.
+fn agent_edits(app: &mut ferra::App, path: &std::path::Path, old: &str, new: &str) {
+    app.editor_mut()
+        .agent_edit_buffer(
+            path.to_str().unwrap(),
+            &[(old.to_string(), new.to_string(), false)],
+        )
+        .unwrap();
+}
+
+// As in Neovim, where a change made from outside (`nvim_buf_set_text`
+// from a timer or a job) while the user is typing joins their insert's
+// undo step.
+#[test]
+fn the_agents_edit_mid_insert_joins_the_insert() {
+    let (_dir, path, mut app) = on_file("", "hello world\nsecond\n");
+    keys(&mut app, "eaAB");
+    agent_edits(&mut app, &path, "second", "Xsecond");
+    keys(&mut app, "CD<Esc>");
+    assert_eq!(text(&app), "helloABCD world\nXsecond");
+    keys(&mut app, "u");
+    assert_eq!(text(&app), "hello world\nsecond", "one step");
+    keys(&mut app, "<C-r>");
+    assert_eq!(text(&app), "helloABCD world\nXsecond");
+}
+
+#[test]
+fn dot_after_the_agents_edit_mid_insert_repeats_only_whats_typed() {
+    let (_dir, path, mut app) = on_file("", "hello world\nsecond\n");
+    keys(&mut app, "eaAB");
+    agent_edits(&mut app, &path, "second", "Xsecond");
+    keys(&mut app, "CD<Esc>j0.");
+    assert_eq!(text(&app), "helloABCD world\nXABCDsecond");
+}
+
+#[test]
+fn typing_goes_on_where_it_was_after_the_agents_edit_earlier_on_the_line() {
+    let (_dir, path, mut app) = on_file("", "hello world\n");
+    keys(&mut app, "eaAB");
+    agent_edits(&mut app, &path, "hello", "ZZZhello");
+    keys(&mut app, "CD");
+    assert_eq!(cursor(&app), (0, 12));
+    keys(&mut app, "<Esc>");
+    assert_eq!(text(&app), "ZZZhelloABCD world");
+    keys(&mut app, "u");
+    assert_eq!(text(&app), "hello world");
+}
+
+// With VS Code's keys insert mode is where the editor rests, so there's no
+// insert to join: the agent's edit is a step of its own.
+#[test]
+fn with_vscode_keys_the_agents_edit_is_its_own_step() {
+    let (_dir, path, mut app) = on_file(
+        "[editor]\nkeymap = \"vscode\"\nauto-indent = false\n",
+        "hello\nsecond\n",
+    );
+    keys(&mut app, "<End>AB");
+    agent_edits(&mut app, &path, "second", "Xsecond");
+    keys(&mut app, "CD");
+    assert_eq!(text(&app), "helloABCD\nXsecond");
+    keys(&mut app, "<C-z>");
+    assert_eq!(text(&app), "helloAB\nXsecond");
+    keys(&mut app, "<C-z>");
+    assert_eq!(text(&app), "helloAB\nsecond");
+}
