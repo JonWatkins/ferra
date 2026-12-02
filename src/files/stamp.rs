@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime};
 
 /// How recent a stamp's times can be before they're not trusted on their
 /// own: longer than the coarsest timestamp resolution in use (FAT's 2 s).
-const RACY_WINDOW: Duration = Duration::from_secs(3);
+pub(crate) const RACY_WINDOW: Duration = Duration::from_secs(3);
 
 /// What's compared to tell whether a file changed. See the module docs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
