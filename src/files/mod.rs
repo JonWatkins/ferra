@@ -60,6 +60,29 @@ pub fn read(path: &Path) -> Result<Option<FileContents>, FileError> {
     }))
 }
 
+/// Whether `path` is a file that exists but that this user may not write
+/// (its permissions, or a read-only mount). A missing file isn't. Root may
+/// write anything, as Neovim lets it.
+pub fn is_read_only(path: &Path) -> bool {
+    let target = resolve_symlink(path);
+    if fs::metadata(&target).is_err() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c_path) = std::ffi::CString::new(target.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: `c_path` is a valid NUL-terminated string for the call.
+        unsafe { libc::access(c_path.as_ptr(), libc::W_OK) != 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        fs::metadata(&target).is_ok_and(|m| m.permissions().readonly())
+    }
+}
+
 /// Writes `contents` to `path`, returning the file's new stamp.
 ///
 /// Normally the data goes to a temporary file in the same directory, is

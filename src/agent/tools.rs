@@ -741,6 +741,33 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_agent_doesnt_save_over_a_read_only_file() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "one\n").unwrap();
+        let read_only = || std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444));
+        read_only().unwrap();
+        let file = path.to_str().unwrap();
+        let mut editor = Editor::default();
+        let args = json!({"path": file, "old_text": "one", "new_text": "ONE"});
+        let first = done(call(&mut editor, 1, "edit_buffer", &args));
+        assert!(first.contains("is read-only"), "{first}");
+        // Only its metadata changes, and it's still read-only: not taken
+        // for the permissions being fixed (that retry forces the save).
+        read_only().unwrap();
+        editor.check_disk_changes();
+        let args = json!({"path": file, "old_text": "ONE", "new_text": "1"});
+        let second = done(call(&mut editor, 2, "edit_buffer", &args));
+        assert!(second.contains("is read-only"), "{second}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_failed_save_tried_again_keeps_a_change_made_on_disk_since() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
