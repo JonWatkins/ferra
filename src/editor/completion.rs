@@ -154,7 +154,7 @@ impl Editor {
         if let Some(completion) = &mut self.completion {
             let count = completion.items.len();
             // The matches and what was typed form a ring.
-            let position = completion.selected.map_or(count, |i| i);
+            let position = completion.selected.unwrap_or(count);
             let next = if forward {
                 (position + 1) % (count + 1)
             } else {
