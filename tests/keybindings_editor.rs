@@ -130,7 +130,8 @@ fn changing_a_binding_saves_it_and_it_works() {
     keys(&mut app, "<CR><C-j>");
     let shown = render(&mut app, 100, 24).rows.join("\n");
     assert!(
-        shown.contains("Keys for join_lines in normal: ⌃J") || shown.contains("Ctrl+J"),
+        shown.contains("Keys for join_lines in normal: ⌃J")
+            || shown.contains("Keys for join_lines in normal: C-j"),
         "{shown}"
     );
     keys(&mut app, "<CR>");

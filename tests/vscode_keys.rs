@@ -234,7 +234,7 @@ fn menus_show_vscode_keys() {
     let save = if cfg!(target_os = "macos") {
         "⌃S"
     } else {
-        "Ctrl+S"
+        "C-s"
     };
     assert!(shown.contains(save), "{shown}");
 }
