@@ -18,8 +18,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use crate::files::{DirEntry, list_dir};
+use crate::files::{DirEntry, RACY_WINDOW, list_dir};
 
 /// One row of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +51,7 @@ pub struct Explorer {
     listings: HashMap<PathBuf, Vec<DirEntry>>,
     /// Each listed folder's modified time when it was listed: a file made,
     /// deleted or renamed in it (by the agent, a command, git) changes it.
-    stamps: HashMap<PathBuf, Option<std::time::SystemTime>>,
+    stamps: HashMap<PathBuf, DirStamp>,
     rows: Vec<TreeRow>,
     selected: usize,
     /// The first row shown (the view scrolls to keep the selected one in
@@ -89,7 +90,7 @@ impl Explorer {
 
     fn listing(&mut self, dir: &Path) -> Vec<DirEntry> {
         if !self.listings.contains_key(dir) {
-            self.stamps.insert(dir.to_path_buf(), modified(dir));
+            self.stamps.insert(dir.to_path_buf(), DirStamp::now(dir));
         }
         self.listings
             .entry(dir.to_path_buf())
@@ -105,12 +106,20 @@ impl Explorer {
     /// Lists again the folders whose contents changed on disk since they
     /// were listed. Returns whether any had.
     pub fn refresh_if_changed(&mut self) -> bool {
-        let changed: Vec<PathBuf> = self
-            .stamps
-            .iter()
-            .filter(|(dir, stamp)| modified(dir) != **stamp)
-            .map(|(dir, _)| dir.clone())
-            .collect();
+        let mut changed = Vec::new();
+        for (dir, stamp) in &mut self.stamps {
+            if modified(dir) != stamp.modified {
+                changed.push(dir.clone());
+            } else if stamp.is_racy() {
+                // A change in the tick the folder was listed in leaves its
+                // modified time as it was: only its contents tell.
+                if self.listings.get(dir) != Some(&list_dir(dir)) {
+                    changed.push(dir.clone());
+                } else {
+                    *stamp = DirStamp::now(dir);
+                }
+            }
+        }
         if changed.is_empty() {
             return false;
         }
@@ -597,8 +606,43 @@ impl Editor {
 }
 
 /// A folder's modified time (`None` if it can't be read, or is gone).
-fn modified(dir: &Path) -> Option<std::time::SystemTime> {
+fn modified(dir: &Path) -> Option<SystemTime> {
     std::fs::metadata(dir).and_then(|m| m.modified()).ok()
+}
+
+/// A folder's modified time, and when its contents were last known to
+/// match the listing. Times only tell changes apart at the clock's
+/// resolution (Linux's ticks every few milliseconds, HFS+'s every second),
+/// so a file made or deleted in the same tick the folder was listed in
+/// leaves its modified time as it was. While the time is that recent
+/// (within [`RACY_WINDOW`] of when the listing was checked), the folder is
+/// listed again to compare; once it isn't, any later change has a later
+/// time, and checking is a `stat` again. As `files::stamp` does for files.
+#[derive(Debug, Clone, Copy)]
+struct DirStamp {
+    modified: Option<SystemTime>,
+    checked: SystemTime,
+}
+
+impl DirStamp {
+    /// Taken just before the folder is listed, or just after it was
+    /// compared with its listing.
+    fn now(dir: &Path) -> Self {
+        let checked = SystemTime::now();
+        Self {
+            modified: modified(dir),
+            checked,
+        }
+    }
+
+    fn is_racy(&self) -> bool {
+        self.modified
+            .is_some_and(|time| match self.checked.duration_since(time) {
+                Ok(age) => age < RACY_WINDOW,
+                // Modified after it was checked (a clock set back).
+                Err(_) => true,
+            })
+    }
 }
 
 impl Editor {
@@ -712,6 +756,30 @@ mod tests {
             shown(&tree),
             [" > docs", " > src", " build.rs", ">Cargo.toml"]
         );
+    }
+
+    #[test]
+    fn a_change_in_the_tick_the_folder_was_listed_in_is_seen() {
+        // Linux's clock ticks every few milliseconds, so a file made or
+        // deleted just after the listing can leave the folder's modified
+        // time as it was: put it back by hand to make that happen here.
+        let dir = project();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let as_listed = |tree: &Explorer| tree.stamps[&root].modified.unwrap();
+        let mut tree = Explorer::new(&root);
+        let listed = as_listed(&tree);
+        fs::write(root.join("new.md"), "").unwrap();
+        fs::File::open(&root).unwrap().set_modified(listed).unwrap();
+        assert!(tree.refresh_if_changed(), "a file made");
+        assert!(shown(&tree).iter().any(|r| r.ends_with("new.md")));
+
+        let listed = as_listed(&tree);
+        fs::remove_file(root.join("Cargo.toml")).unwrap();
+        fs::File::open(&root).unwrap().set_modified(listed).unwrap();
+        assert!(tree.refresh_if_changed(), "a file deleted");
+        assert!(!shown(&tree).iter().any(|r| r.ends_with("Cargo.toml")));
+        // Nothing changed since: nothing to do.
+        assert!(!tree.refresh_if_changed());
     }
 
     #[test]

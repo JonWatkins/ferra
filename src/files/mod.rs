@@ -30,6 +30,7 @@ pub use complete::{complete_path, complete_path_in};
 pub use error::FileError;
 pub use find::{FileSearch, find_file, split_list};
 pub use launch::open_externally;
+pub(crate) use stamp::RACY_WINDOW;
 pub use stamp::{FileStamp, Recheck, recheck, stamp};
 pub use trash::{reveal, trash};
 pub use walk::{DirEntry, FileList, WalkOptions, list_dir, list_files, walk_files};
