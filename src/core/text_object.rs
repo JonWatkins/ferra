@@ -69,8 +69,10 @@ pub fn quoted(buffer: &Buffer, pos: Position, quote: char, around: bool) -> Opti
         .collect();
 
     let (open, close) = quotes
-        .chunks_exact(2)
-        .map(|pair| (pair[0], pair[1]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[open, close]| (open, close))
         // The pair containing the cursor, or else the first one after it.
         .find(|&(_, close)| pos.col <= close)?;
 

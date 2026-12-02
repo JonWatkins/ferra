@@ -818,9 +818,9 @@ mod tests {
         let theme = crate::config::Config::default().theme;
         let mut engine = crate::syntax::SyntaxEngine::default();
         let mut highlights = HashMap::new();
-        for side in 0..2 {
+        for (side, document) in file.documents.iter().enumerate() {
             let found = engine.highlight_as(
-                &file.documents[side],
+                document,
                 Some("rust"),
                 &editor.languages,
                 &editor.syntax_trees,

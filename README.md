@@ -39,7 +39,14 @@
 
 ## Install
 
-ferra needs [Rust](https://www.rust-lang.org/tools/install) (stable).
+Prebuilt binaries for macOS (Apple Silicon and Intel) and Linux (x86_64
+and arm64, any distro with glibc 2.28 or newer) are on the
+[releases page](https://github.com/JonWatkins/ferra/releases): unpack the
+archive and put `ferra` on your `PATH`. On macOS, a binary downloaded with
+a browser is quarantined; `xattr -d com.apple.quarantine ferra` clears it.
+
+To build from source you need [Rust](https://www.rust-lang.org/tools/install)
+(`rustup` picks up the version pinned in `rust-toolchain.toml`):
 
 ```sh
 git clone https://github.com/JonWatkins/ferra.git
@@ -124,3 +131,8 @@ cargo run -- notes.md
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+CI runs formatting, clippy and the tests on Linux and macOS for every pull
+request. To release, bump `version` in `Cargo.toml`, merge, then push a
+matching tag (`git tag v0.2.0 && git push origin v0.2.0`): the release
+workflow builds every platform and publishes the GitHub release.

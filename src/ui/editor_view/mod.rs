@@ -66,7 +66,7 @@ impl ViewState {
         let x = self.fold_x;
         self.rows.iter().filter_map(move |r| {
             let clickable = matches!(r.fold, gutter::FoldMark::Closed | gutter::FoldMark::Open);
-            Some((Position::new(x?, r.y), r.row)).filter(|_| clickable)
+            clickable.then_some((Position::new(x?, r.y), r.row))
         })
     }
 

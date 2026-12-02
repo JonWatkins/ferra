@@ -280,11 +280,13 @@ fn the_find_box_takes_clicks_on_its_toggles_and_fields() {
     // Below where the box is drawn, at the top of the window.
     let mut app = with_text("cat\n\n\n\n\n\n\n\nCat cat concat");
     keys(&mut app, "<Space>h");
-    let (x, y) = find(&mut app, "Match case");
-    click(&mut app, x, y);
-    assert!(app.editor().find_state().match_case, "toggled");
-    let (x, y) = find(&mut app, "Whole word");
-    click(&mut app, x - 4, y);
+    // The toggles' names shorten to fit wider key labels (C-a off macOS,
+    // ⌃A on it), so they're found by their chips.
+    let (x, y) = find(&mut app, " Aa ");
+    click(&mut app, x + 5, y);
+    assert!(app.editor().find_state().match_case, "on its name");
+    let (x, y) = find(&mut app, " W ");
+    click(&mut app, x + 1, y);
     assert!(app.editor().find_state().whole_word, "on its chip");
     let (x, y) = find(&mut app, " AB ");
     click(&mut app, x + 1, y);

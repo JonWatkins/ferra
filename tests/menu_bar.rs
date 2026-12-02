@@ -73,7 +73,7 @@ fn f10_opens_file_and_arrows_go_along() {
     let open = if cfg!(target_os = "macos") {
         "⌃O"
     } else {
-        "Ctrl+O"
+        "C-o"
     };
     assert!(rows.contains(open), "the item's keys: {rows}");
     keys(&mut app, "<Right>");

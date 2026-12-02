@@ -318,6 +318,14 @@ mod tests {
         let mut editor = Editor::default();
         editor.options.shell = "/bin/sh".into();
         editor.focus_terminal().unwrap();
+        // Typed at the prompt, as people do: typed before it, the terminal
+        // echoes the command first and the late prompt lands on the
+        // output's first line (dash, Linux's sh, is often that slow).
+        update_until(&mut editor, |e| {
+            e.terminals
+                .shown()
+                .is_some_and(|t| t.text_lines().iter().any(|l| !l.trim().is_empty()))
+        });
         let keys = crate::input::parse_keys(&format!("{script}<CR>")).unwrap();
         editor.terminal_keys(&keys);
         editor

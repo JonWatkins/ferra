@@ -627,7 +627,7 @@ pub fn key_bytes(key: KeyPress, app_cursor: bool) -> Vec<u8> {
         KeyCode::PageUp => return tilde(5),
         KeyCode::PageDown => return tilde(6),
         KeyCode::F(n @ 1..=4) => {
-            let end = [b'P', b'Q', b'R', b'S'][usize::from(n - 1)] as char;
+            let end = b"PQRS"[usize::from(n - 1)] as char;
             return if param > 1 {
                 format!("\x1b[1;{param}{end}").into_bytes()
             } else {

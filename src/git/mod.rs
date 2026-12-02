@@ -1271,8 +1271,13 @@ impl Diff {
         let mut any = false;
         // Whether the line before a `\ No newline` one was kept.
         let mut kept_last = true;
-        for i in hunk.start + 1..hunk.end {
-            let (kind, text) = &self.lines[i];
+        for (i, (kind, text)) in self
+            .lines
+            .iter()
+            .enumerate()
+            .take(hunk.end)
+            .skip(hunk.start + 1)
+        {
             let picked = chosen.contains(&i);
             let line = match kind {
                 DiffLineKind::Context if text.starts_with('\\') => {
