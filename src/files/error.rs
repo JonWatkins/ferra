@@ -21,6 +21,12 @@ pub enum FileError {
     AlreadyExists {
         path: PathBuf,
     },
+    /// Saving over a file its permissions don't let us write. Saves rename
+    /// a temp file over the target, which only needs the folder writable,
+    /// so this is checked first (Neovim's E505).
+    ReadOnly {
+        path: PathBuf,
+    },
     /// Making a file or folder, or moving one, where something already is
     /// (nothing's replaced).
     Exists {
@@ -59,6 +65,9 @@ impl fmt::Display for FileError {
                     "\"{}\" already exists (add ! to overwrite)",
                     path.display()
                 )
+            }
+            FileError::ReadOnly { path } => {
+                write!(f, "\"{}\" is read-only (add ! to override)", path.display())
             }
             FileError::Exists { path } => write!(f, "\"{}\" already exists", path.display()),
             FileError::Io { path, source } => write!(f, "\"{}\": {source}", path.display()),

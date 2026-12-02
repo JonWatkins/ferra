@@ -1357,7 +1357,8 @@ impl Editor {
                 let seq = document.buffer().edit_seq();
                 let mut result = document.save(None, false);
                 // Its earlier save failed and only the file's metadata
-                // has changed since (its permissions fixed): saved.
+                // has changed since (its permissions fixed): saved. (One
+                // still read-only is refused as that, before this.)
                 if let (Err(FileError::ChangedOnDisk { path }), Some(FailedSave { disk, .. })) =
                     (&result, earlier)
                     && disk.is_some()

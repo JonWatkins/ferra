@@ -1130,7 +1130,8 @@ Splitting or closing a window evens out its neighbours again, as Vim does.
 | `:indent`, `:indent tabs` / `2` / `auto` | Show how the buffer indents, or set it (see Indentation) |
 
 A trailing `!` overrides safety checks: unsaved changes, a file that changed
-on disk since it was read, or writing over an existing file. Saves are
+on disk since it was read, writing over an existing file, or writing a file
+whose permissions make it read-only (`:w` refuses one, as Neovim does). Saves are
 atomic and keep line endings (LF/CRLF), a missing final newline, file
 permissions and symlinks. Hard-linked files, files owned by someone else,
 and files in read-only directories are saved in place, so every name still

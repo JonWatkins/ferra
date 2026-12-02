@@ -7,8 +7,9 @@
 //!   - **External changes:** the file's `FileStamp` at read/write time (its
 //!     times, size and identity, and while those are too recent to trust, a
 //!     hash of the contents: see `files::stamp`). A save refuses to overwrite
-//!     a file that `files::recheck` finds changed since, or an existing file
-//!     the document never read, unless forced with `!`.
+//!     a file that `files::recheck` finds changed since, an existing file
+//!     the document never read, or a file whose permissions make it
+//!     read-only (`files::is_read_only`), unless forced with `!`.
 //! - Noticing external changes: `Document::disk_state` rechecks the file
 //!   against the stamp it last read or wrote (`Changed`, `Deleted`).
 //!   `Editor::check_disk_changes` runs on `FocusGained` (the app turns on
@@ -281,7 +282,9 @@ impl Document {
     /// - Saving to a different path writes a copy; the document keeps its path
     ///   and stays modified.
     /// - Unless `force` is set, refuses to overwrite a file that changed on
-    ///   disk since it was read, or an existing file this document never read.
+    ///   disk since it was read, an existing file this document never read,
+    ///   or a file its permissions don't let us write (as Neovim's E505:
+    ///   saving renames over it, which the folder alone would allow).
     pub fn save(&mut self, target: Option<&Path>, force: bool) -> Result<SaveInfo, FileError> {
         let (path, is_own_file) = match (target, &self.path) {
             (None, None) => return Err(FileError::NoFileName),
@@ -291,6 +294,9 @@ impl Document {
         };
 
         if !force {
+            if files::is_read_only(&path) {
+                return Err(FileError::ReadOnly { path });
+            }
             let known = if is_own_file { self.disk_stamp } else { None };
             match known {
                 Some(known) => {
@@ -455,6 +461,35 @@ mod tests {
         assert!(!doc.is_modified());
         doc.undo();
         assert!(doc.is_modified(), "undoing past the save is a change");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_file_is_saved_only_with_bang() {
+        use std::os::unix::fs::PermissionsExt;
+        // Root may write anything (as in Neovim), so there's nothing to see.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let fx = Fixture::new();
+        let path = fx.file("ro.txt", "one\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        let (mut doc, _) = Document::open(&path).unwrap();
+        doc.insert_str("x");
+        let refused = doc.save(None, false).unwrap_err();
+        assert!(matches!(refused, FileError::ReadOnly { .. }), "{refused:?}");
+        assert!(
+            refused
+                .to_string()
+                .ends_with("is read-only (add ! to override)")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one\n");
+        assert!(doc.is_modified());
+
+        doc.save(None, true).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "xone\n");
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o444, "still read-only");
     }
 
     #[test]
