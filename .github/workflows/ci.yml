@@ -37,4 +37,4 @@ jobs:
           git config --global user.name "ferra CI"
           git config --global user.email "ci@example.invalid"
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo test --no-fail-fast
