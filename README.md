@@ -41,9 +41,18 @@
 
 Prebuilt binaries for macOS (Apple Silicon and Intel) and Linux (x86_64
 and arm64, any distro with glibc 2.28 or newer) are on the
-[releases page](https://github.com/JonWatkins/ferra/releases): unpack the
-archive and put `ferra` on your `PATH`. On macOS, a binary downloaded with
-a browser is quarantined; `xattr -d com.apple.quarantine ferra` clears it.
+[releases page](https://github.com/JonWatkins/ferra/releases). This script
+picks the one for your machine, checks it, and puts it in `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JonWatkins/ferra/main/install.sh | sh
+```
+
+Run it again to update. To pick a release or a folder, end the line with
+`| sh -s -- --version v0.1.1 --dir ~/bin` instead. To install
+by hand, unpack the archive and put `ferra` on your `PATH`; on macOS, a
+binary downloaded with a browser is quarantined, and
+`xattr -d com.apple.quarantine ferra` clears it.
 
 To build from source you need [Rust](https://www.rust-lang.org/tools/install)
 (`rustup` picks up the version pinned in `rust-toolchain.toml`):
