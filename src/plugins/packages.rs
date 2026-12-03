@@ -39,7 +39,9 @@
 //! `Source::path`, kept in `plugins.toml` as `path`): the official plugins
 //! share the directory's repository. It's cloned blobless and sparse
 //! (`--filter=blob:none --sparse`, then `sparse-checkout set`), so only that
-//! folder's files are fetched; `PluginPaths::dir` stays the clone, for git, and
+//! folder's files are fetched; with git older than 2.25, which has neither
+//! (Debian 10's 2.20), the whole repository is cloned instead
+//! (`sparse_clone_works`). `PluginPaths::dir` stays the clone, for git, and
 //! `PluginPaths::root`/`Source::root` is the plugin's folder, for its manifest,
 //! Lua and grammars. `check_updates` lists only the commits that touch the
 //! folder (none: up to date). Index entries without a `repo` are folders of the
@@ -754,7 +756,8 @@ fn clone_and_check(
     let url = source.url();
     let temp_arg = temp.to_string_lossy();
     let mut args = vec!["clone", "--quiet"];
-    if source.path.is_some() {
+    let sparse = source.path.is_some() && sparse_clone_works();
+    if sparse {
         // Only the plugin's folder is checked out, and file contents are
         // fetched only for it: a repository of hundreds of plugins stays
         // a small download.
@@ -766,8 +769,10 @@ fn clone_and_check(
     args.extend(["--", &url, &temp_arg]);
     git(None, &args).map_err(|e| format!("Couldn't clone {url}: {e}"))?;
     if let Some(path) = &source.path {
-        git(Some(temp), &["sparse-checkout", "set", "--", path])
-            .map_err(|e| format!("Couldn't check out {path}: {e}"))?;
+        if sparse {
+            git(Some(temp), &["sparse-checkout", "set", "--", path])
+                .map_err(|e| format!("Couldn't check out {path}: {e}"))?;
+        }
         if !temp.join(path).is_dir() {
             return Err(format!("{url} has no folder {path}"));
         }
@@ -780,6 +785,29 @@ fn clone_and_check(
     let manifest = check_plugin(&source.root(temp)).map_err(|e| format!("{source}: {e}"))?;
     let commit = git(Some(temp), &["rev-parse", "HEAD"])?;
     Ok((manifest, commit))
+}
+
+/// Whether this git can clone just a folder: `clone --sparse` and
+/// `sparse-checkout` came in git 2.25. Asked once.
+fn sparse_clone_works() -> bool {
+    static WORKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WORKS.get_or_init(|| {
+        git(None, &["--version"])
+            .ok()
+            .and_then(|v| git_version(&v))
+            .is_some_and(|version| version >= (2, 25))
+    })
+}
+
+/// `(major, minor)` from `git --version`'s `git version 2.39.3 (Apple
+/// Git-146)`.
+fn git_version(text: &str) -> Option<(u32, u32)> {
+    let number = text
+        .strip_prefix("git version ")?
+        .split_whitespace()
+        .next()?;
+    let mut parts = number.split('.').map(|p| p.parse::<u32>().ok());
+    Some((parts.next()??, parts.next()??))
 }
 
 /// Reads and checks the plugin in `dir`: its manifest, that it works with
@@ -1154,6 +1182,17 @@ pub fn decline(paths: &PluginPaths, name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_versions() {
+        assert_eq!(git_version("git version 2.20.1"), Some((2, 20)));
+        assert_eq!(
+            git_version("git version 2.39.3 (Apple Git-146)"),
+            Some((2, 39))
+        );
+        assert_eq!(git_version("git version 2.45.windows.1"), Some((2, 45)));
+        assert_eq!(git_version("something else"), None);
+    }
 
     #[test]
     fn sources() {

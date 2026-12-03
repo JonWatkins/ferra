@@ -23,7 +23,10 @@ fn git(dir: &Path, args: &[&str]) -> bool {
 /// A repository with `code.txt` (five lines) committed on `main`.
 fn repo() -> Option<tempfile::TempDir> {
     let dir = tempfile::tempdir().ok()?;
-    if !git(dir.path(), &["init", "-q", "-b", "main"]) {
+    // `symbolic-ref`, not `init -b` (git 2.28): the tests run on older git.
+    if !(git(dir.path(), &["init", "-q"])
+        && git(dir.path(), &["symbolic-ref", "HEAD", "refs/heads/main"]))
+    {
         return None;
     }
     std::fs::write(dir.path().join("code.txt"), "one\ntwo\nthree\nfour\nfive\n").ok()?;
@@ -327,8 +330,9 @@ fn branches_and_pushing_from_the_git_view() {
     let bare = remote.path().join("origin.git");
     assert!(git(
         remote.path(),
-        &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]
+        &["init", "-q", "--bare", bare.to_str().unwrap()]
     ));
+    assert!(git(&bare, &["symbolic-ref", "HEAD", "refs/heads/main"]));
     assert!(git(
         dir.path(),
         &["remote", "add", "origin", bare.to_str().unwrap()]
@@ -864,10 +868,10 @@ fn merging_a_branch_resolving_its_conflict_and_committing() {
     let local = |args: &[&str]| assert!(git(dir.path(), args), "git {args:?}");
     local(&["config", "user.name", "t"]);
     local(&["config", "user.email", "t@t"]);
-    local(&["switch", "-q", "-c", "feature"]);
+    local(&["checkout", "-q", "-b", "feature"]);
     std::fs::write(&path, "one\nTHEIRS\nthree\nfour\nfive\n").unwrap();
     local(&["commit", "-q", "-am", "theirs"]);
-    local(&["switch", "-q", "main"]);
+    local(&["checkout", "-q", "main"]);
     std::fs::write(&path, "one\nOURS\nthree\nfour\nfive\n").unwrap();
     local(&["commit", "-q", "-am", "ours"]);
 
@@ -1328,7 +1332,8 @@ fn not_yet_a_repo() -> tempfile::TempDir {
 /// Makes `dir` a repository with everything in it committed, as the agent's
 /// shell did. Whether git could.
 fn init_and_commit(dir: &Path) -> bool {
-    git(dir, &["init", "-q", "-b", "main"])
+    git(dir, &["init", "-q"])
+        && git(dir, &["symbolic-ref", "HEAD", "refs/heads/main"])
         && git(dir, &["add", "."])
         && git(
             dir,
@@ -1471,7 +1476,7 @@ fn switching_branches_elsewhere_shows_while_the_editor_watches() {
         &format!(":e {}<CR>", dir.path().join("code.txt").display()),
     );
     app.update();
-    assert!(git(dir.path(), &["switch", "-q", "-c", "elsewhere"]));
+    assert!(git(dir.path(), &["checkout", "-q", "-b", "elsewhere"]));
     assert!(update_until(&mut app, |app| render(app, 60, 10)
         .rows
         .join("\n")
