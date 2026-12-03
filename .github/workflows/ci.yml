@@ -38,3 +38,18 @@ jobs:
           git config --global user.email "ci@example.invalid"
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --no-fail-fast
+
+  # install.sh, linted and run against the latest release.
+  installer:
+    name: install.sh (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: shellcheck -s sh install.sh
+      - run: sh install.sh --dir "$RUNNER_TEMP/bin"
+      - run: '"$RUNNER_TEMP/bin/ferra" --version'
