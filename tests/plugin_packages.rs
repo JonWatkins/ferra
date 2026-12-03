@@ -1263,6 +1263,10 @@ fn grammar_repo(root: &Path) -> (String, String) {
 
 #[test]
 fn grammars_are_fetched_from_their_repository_at_a_commit() {
+    // Its language isn't `data`: languages are registered process-wide, and
+    // this one, without indents.scm, would replace grammar_pack's `data`
+    // under a test running alongside (language_packs_bring_indentation_rules
+    // then indented plainly).
     if !have_cc() {
         eprintln!("no C compiler: skipped");
         return;
@@ -1277,8 +1281,8 @@ fn grammars_are_fetched_from_their_repository_at_a_commit() {
         &[(
             "ferra-plugin.toml",
             &format!(
-                "name = \"data\"\nversion = \"0.1.0\"\n[languages.data]\nextensions = [\"data\"]\n\
-                 [grammars.data]\ngit = \"{grammar}\"\nrev = \"{rev}\"\nsymbol = \"tree_sitter_json\"\n"
+                "name = \"data\"\nversion = \"0.1.0\"\n[languages.fetched]\nextensions = [\"fetched\"]\n\
+                 [grammars.fetched]\ngit = \"{grammar}\"\nrev = \"{rev}\"\nsymbol = \"tree_sitter_json\"\n"
             ),
         )],
     );
@@ -1292,13 +1296,13 @@ fn grammars_are_fetched_from_their_repository_at_a_commit() {
     let sources = s.paths.data.join("data/.ferra-build/src");
     assert!(
         sources
-            .join(format!("data-{}", &rev[..12]))
+            .join(format!("fetched-{}", &rev[..12]))
             .join("src/parser.c")
             .is_file()
     );
 
     // The pack has no queries: the grammar's own are used.
-    let file = s.temp.path().join("q.data");
+    let file = s.temp.path().join("q.fetched");
     fs::write(&file, "{\"key\": 12}\n").unwrap();
     app.open(&file);
     assert_eq!(string_cells(&mut app, 0), vec![6, 7, 8, 9, 10]);
