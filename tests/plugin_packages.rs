@@ -483,7 +483,10 @@ fn an_update_that_breaks_the_plugin_keeps_the_old_version() {
     app.wait_for_background();
     assert_eq!(
         message(&app),
-        "hello: kept the old version: hello needs ferra >=99, this is 0.1.0"
+        format!(
+            "hello: kept the old version: hello needs ferra >=99, this is {}",
+            env!("CARGO_PKG_VERSION")
+        )
     );
     let dir = s.paths.data.join("hello");
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), first);
