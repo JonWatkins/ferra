@@ -645,14 +645,10 @@ fn git(dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     } else {
-        let error = String::from_utf8_lossy(&output.stderr);
-        let error = error
-            .lines()
-            .map(|l| l.trim().trim_start_matches("fatal: "))
-            .rfind(|l| !l.is_empty())
-            .unwrap_or("git failed")
-            .to_string();
-        Err(error)
+        Err(
+            crate::git::error_line(&String::from_utf8_lossy(&output.stderr))
+                .unwrap_or_else(|| "git failed".to_string()),
+        )
     }
 }
 

@@ -71,17 +71,34 @@ fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
-    let error = String::from_utf8_lossy(&output.stderr);
-    let error = error
-        .lines()
-        .map(|l| {
-            l.trim_start_matches("error: ")
-                .trim_start_matches("fatal: ")
-                .trim()
-        })
-        .find(|l| !l.is_empty())
-        .map(str::to_string);
+    let error = error_line(&String::from_utf8_lossy(&output.stderr));
     Err(error.unwrap_or_else(|| format!("git {} failed ({})", args[0], output.status)))
+}
+
+/// The line of a failed git command's stderr that says what went wrong,
+/// without its `fatal: ` or `error: ` prefix: the last `fatal:` (git's
+/// conclusion), else the first `error:`, else the last line that isn't a
+/// `hint:`. Not simply the first or last line: an unknown option prints
+/// `error:` and then a usage summary, and a refused push ends in hints.
+pub(crate) fn error_line(stderr: &str) -> Option<String> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines
+        .iter()
+        .rev()
+        .find_map(|l| l.strip_prefix("fatal: "))
+        .or_else(|| lines.iter().find_map(|l| l.strip_prefix("error: ")))
+        .or_else(|| {
+            lines
+                .iter()
+                .rev()
+                .find(|l| !l.starts_with("hint:"))
+                .copied()
+        })
+        .map(|l| l.trim().to_string())
 }
 
 /// The folder a file's in (for running git there).
@@ -1483,6 +1500,37 @@ mod tests {
 
     fn kinds(hunks: &[Hunk]) -> Vec<(ChangeKind, usize, usize)> {
         hunks.iter().map(|h| (h.kind, h.start, h.end)).collect()
+    }
+
+    #[test]
+    fn a_failed_commands_error_is_the_line_that_says_what_went_wrong() {
+        // An unknown option: the error, then a usage summary (git 2.20 on
+        // `clone --sparse`).
+        let usage = "error: unknown option `sparse'\n\
+                     usage: git clone [<options>] [--] <repo> [<dir>]\n\
+                     \n    -v, --verbose         be more verbose\n";
+        assert_eq!(
+            error_line(usage).as_deref(),
+            Some("unknown option `sparse'")
+        );
+        // git's conclusion is the last fatal:, after remote chatter.
+        let clone = "remote: Repository not found.\n\
+                     fatal: repository 'https://x/y.git/' not found\n";
+        assert_eq!(
+            error_line(clone).as_deref(),
+            Some("repository 'https://x/y.git/' not found")
+        );
+        let refused = "error: failed to push some refs to 'origin'\n\
+                       hint: Updates were rejected because the tip of your current branch is behind\n";
+        assert_eq!(
+            error_line(refused).as_deref(),
+            Some("failed to push some refs to 'origin'")
+        );
+        assert_eq!(
+            error_line("warning: x\nsomething odd\n").as_deref(),
+            Some("something odd")
+        );
+        assert_eq!(error_line(" \n"), None);
     }
 
     #[test]
