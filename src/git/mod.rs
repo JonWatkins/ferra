@@ -264,11 +264,14 @@ pub fn stage(root: &Path, paths: &[&str]) -> Result<(), String> {
     run(root, &args).map(drop)
 }
 
+// Older commands, not `restore` and `switch`, which came in git 2.23 (Debian
+// 10 has 2.20): `reset`, `checkout -- path`, `checkout branch` do the same.
+
 /// Takes files out of what's staged, keeping their changes.
 pub fn unstage(root: &Path, paths: &[&str]) -> Result<(), String> {
     let has_head = git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_some();
     let mut args = if has_head {
-        vec!["restore", "--staged", "--"]
+        vec!["reset", "-q", "--"]
     } else {
         // Before the first commit there's nothing to restore from.
         vec!["rm", "--cached", "-r", "-q", "--"]
@@ -281,7 +284,7 @@ pub fn unstage(root: &Path, paths: &[&str]) -> Result<(), String> {
 pub fn discard(root: &Path, file: &FileStatus) -> Result<(), String> {
     match file.unstaged {
         Some('U') => run(root, &["clean", "-f", "-q", "--", &file.path]).map(drop),
-        Some(_) => run(root, &["restore", "--", &file.path]).map(drop),
+        Some(_) => run(root, &["checkout", "-q", "--", &file.path]).map(drop),
         None => Ok(()),
     }
 }
@@ -330,12 +333,13 @@ pub fn branches(root: &Path) -> Vec<Branch> {
 
 /// Switches to branch `name`.
 pub fn switch(root: &Path, name: &str) -> Result<(), String> {
-    run(root, &["switch", "--quiet", name]).map(drop)
+    // `--` after it: a branch, never a file of that name.
+    run(root, &["checkout", "-q", name, "--"]).map(drop)
 }
 
 /// Makes branch `name` where HEAD is, and switches to it.
 pub fn create_branch(root: &Path, name: &str) -> Result<(), String> {
-    run(root, &["switch", "--quiet", "-c", name]).map(drop)
+    run(root, &["checkout", "-q", "-b", name]).map(drop)
 }
 
 /// Deletes branch `name` (`force`: even if it isn't merged).
@@ -1694,10 +1698,20 @@ mod tests {
         // A bare repository as the remote.
         let remote = tempfile::tempdir().unwrap();
         let bare = remote.path().join("origin.git");
+        // `symbolic-ref`, not `init -b` (git 2.28): the tests run on older git.
         assert!(
             Command::new("git")
-                .args(["init", "-q", "--bare", "-b", "main"])
+                .args(["init", "-q", "--bare"])
                 .arg(&bare)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&bare)
+                .args(["symbolic-ref", "HEAD", "refs/heads/main"])
                 .status()
                 .unwrap()
                 .success()
@@ -2000,18 +2014,20 @@ mod tests {
         let config = |k: &str, v: &str| run(&root, &["config", k, v]).unwrap();
         config("user.name", "t");
         config("user.email", "t@t");
-        run(&root, &["switch", "-q", "-c", "feature"]).unwrap();
+        run(&root, &["checkout", "-q", "-b", "feature"]).unwrap();
         std::fs::write(root.join("file.txt"), "one\ntheirs\n").unwrap();
         stage(&root, &["file.txt"]).unwrap();
         commit(&root, "theirs").unwrap();
-        run(&root, &["switch", "-q", "main"]).unwrap();
+        run(&root, &["checkout", "-q", "main"]).unwrap();
         std::fs::write(root.join("file.txt"), "one\nours\n").unwrap();
         stage(&root, &["file.txt"]).unwrap();
         commit(&root, "ours").unwrap();
         assert_eq!(merging(&root), None);
 
         assert_eq!(merge(&root, "feature"), Ok(MergeOutcome::Conflicts));
-        assert_eq!(merging(&root).as_deref(), Some("Merge branch 'feature'"));
+        // Git before 2.28 adds " into main".
+        let message = merging(&root).unwrap();
+        assert!(message.starts_with("Merge branch 'feature'"), "{message}");
         let text = std::fs::read_to_string(root.join("file.txt")).unwrap();
         assert_eq!(conflicts(text.lines()).len(), 1, "{text}");
         let status = status(&root).unwrap();
@@ -2090,7 +2106,7 @@ pub mod tests_support {
                 .status()
                 .is_ok_and(|s| s.success())
         };
-        if !run(&["init", "-q", "-b", "main"]) {
+        if !(run(&["init", "-q"]) && run(&["symbolic-ref", "HEAD", "refs/heads/main"])) {
             return None;
         }
         std::fs::write(dir.path().join("file.txt"), "one\ntwo\n").ok()?;
