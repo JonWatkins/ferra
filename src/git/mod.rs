@@ -1977,7 +1977,9 @@ mod tests {
         assert_eq!(merging(&root), None);
 
         assert_eq!(merge(&root, "feature"), Ok(MergeOutcome::Conflicts));
-        assert_eq!(merging(&root).as_deref(), Some("Merge branch 'feature'"));
+        // Git before 2.28 adds " into main".
+        let message = merging(&root).unwrap();
+        assert!(message.starts_with("Merge branch 'feature'"), "{message}");
         let text = std::fs::read_to_string(root.join("file.txt")).unwrap();
         assert_eq!(conflicts(text.lines()).len(), 1, "{text}");
         let status = status(&root).unwrap();

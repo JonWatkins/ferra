@@ -938,8 +938,10 @@ fn merging_a_branch_resolving_its_conflict_and_committing() {
     keys(&mut app, "c");
     assert_eq!(app.editor().mode(), ferra::editor::Mode::Input);
     keys(&mut app, "<CR>");
+    // Git before 2.28 adds " into main".
     assert!(
-        message(&app).ends_with("Merge branch 'feature'"),
+        message(&app).ends_with("Merge branch 'feature'")
+            || message(&app).ends_with("Merge branch 'feature' into main"),
         "{}",
         message(&app)
     );
