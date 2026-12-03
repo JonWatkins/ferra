@@ -58,6 +58,21 @@ ferra = ">=0.1"
 "#;
 
 /// A plugin whose main file `require`s a module from its `lua/` folder.
+/// Whether the git on the PATH is at least `major.minor`.
+fn git_at_least(major: u32, minor: u32) -> bool {
+    let out = std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut numbers = text
+        .trim()
+        .trim_start_matches("git version ")
+        .split(['.', ' '])
+        .map(|p| p.parse::<u32>().unwrap_or(0));
+    (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= (major, minor)
+}
+
 fn hello_repo(root: &Path) -> String {
     repo(
         root,
@@ -1084,10 +1099,13 @@ fn plugins_install_from_a_folder_of_a_repository() {
     keys(&mut app, ":hello<CR>");
     assert_eq!(text(&app), "hello from a folder");
 
-    // Only that folder is checked out.
+    // Only that folder is checked out (git 2.25 on: older git, which can't
+    // clone a folder, checks out the whole repository).
     let clone = s.paths.data.join("hello");
     assert!(clone.join("plugins/hello/init.lua").is_file());
-    assert!(!clone.join("plugins/other").exists());
+    if git_at_least(2, 25) {
+        assert!(!clone.join("plugins/other").exists());
+    }
 
     let list = fs::read_to_string(s.paths.config.join("plugins.toml")).unwrap();
     assert!(list.contains("path = \"plugins/hello\""), "{list}");
