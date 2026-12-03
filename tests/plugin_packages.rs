@@ -1131,6 +1131,58 @@ fn plugins_install_from_a_folder_of_a_repository() {
 }
 
 #[test]
+fn a_clone_left_without_its_plugins_toml_entry_is_taken_back() {
+    let s = setup();
+    let directory = directory_repo(s.temp.path());
+    let mut app = app_with(&s.paths);
+    install(&mut app, &format!("{directory}//plugins/hello"));
+    // plugins.toml lost (a reset config folder), the clone still there.
+    fs::remove_file(s.paths.config.join("plugins.toml")).unwrap();
+    fs::remove_file(s.paths.config.join("plugins.lock")).unwrap();
+
+    let mut again = app_with(&s.paths);
+    install(&mut again, &format!("{directory}//plugins/hello"));
+    assert!(
+        message(&again).starts_with("Installed hello 0.1.0"),
+        "{}",
+        message(&again)
+    );
+    let list = fs::read_to_string(s.paths.config.join("plugins.toml")).unwrap();
+    assert!(list.contains("path = \"plugins/hello\""), "{list}");
+    keys(&mut again, ":hello<CR>");
+    assert_eq!(text(&again), "hello from a folder");
+    let leftovers: Vec<_> = fs::read_dir(&s.paths.data)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n.to_string_lossy().starts_with(".installing"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    // Another repository's plugin of that name: left alone, and said where.
+    fs::remove_file(s.paths.config.join("plugins.toml")).unwrap();
+    let copy = repo(
+        s.temp.path(),
+        "copy",
+        &[("ferra-plugin.toml", MANIFEST), ("init.lua", "")],
+    );
+    let mut third = app_with(&s.paths);
+    install(&mut third, &copy);
+    let hello = s.paths.data.join("hello");
+    assert_eq!(
+        message(&third),
+        format!(
+            "Plugin not installed: {} holds another plugin named hello, not in plugins.toml: \
+             move it away to install this one",
+            hello.display()
+        )
+    );
+    assert!(
+        hello.join("plugins/hello/init.lua").is_file(),
+        "left as it was"
+    );
+}
+
+#[test]
 fn a_plugin_in_a_folder_only_updates_for_its_own_commits() {
     let s = setup();
     let directory = directory_repo(s.temp.path());
