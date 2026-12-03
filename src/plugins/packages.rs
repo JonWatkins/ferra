@@ -667,12 +667,36 @@ pub fn install(
     in_temp_clone(paths, |temp| {
         let (manifest, commit) = clone_and_check(source, None, temp)?;
         let name = &manifest.name;
-        if installed.contains(name) || paths.dir(name).exists() {
+        if installed.contains(name) {
             return Err(format!(
                 "A plugin named {name} is already installed (:plugin_remove {name} first)"
             ));
         }
-        std::fs::rename(temp, paths.dir(name)).map_err(|e| format!("{name}: {e}"))?;
+        let dir = paths.dir(name);
+        if dir.exists() {
+            // Its folder's there but plugins.toml doesn't list it (a reset
+            // config folder, dotfiles from elsewhere): the same source's
+            // clone is taken back as it is; another can't be replaced
+            // unasked, and :plugin_remove can't see it.
+            if !is_clone_of(&dir, source) {
+                return Err(format!(
+                    "{} holds another plugin named {name}, not in plugins.toml: \
+                     move it away to install this one",
+                    dir.display()
+                ));
+            }
+            let _ = std::fs::remove_dir_all(temp);
+            let manifest = check_plugin(&source.root(&dir)).map_err(|e| format!("{name}: {e}"))?;
+            let commit = git(Some(&dir), &["rev-parse", "HEAD"])?;
+            let warnings = super::grammars::build_all(&source.root(&dir), &manifest);
+            return Ok(Installed {
+                manifest,
+                source: source.clone(),
+                commit,
+                warnings,
+            });
+        }
+        std::fs::rename(temp, &dir).map_err(|e| format!("{name}: {e}"))?;
         let warnings = super::grammars::build_all(&source.root(&paths.dir(name)), &manifest);
         Ok(Installed {
             manifest,
@@ -681,6 +705,13 @@ pub fn install(
             warnings,
         })
     })
+}
+
+/// Whether `dir` is a clone of `source`: its `origin` is the same
+/// repository, holding the plugin's folder.
+fn is_clone_of(dir: &Path, source: &Source) -> bool {
+    git(Some(dir), &["remote", "get-url", "origin"]).is_ok_and(|url| url == source.url())
+        && source.root(dir).is_dir()
 }
 
 /// The plugins in `plugins.toml` that aren't cloned (dotfiles brought to a
@@ -725,7 +756,7 @@ pub fn restore(paths: &PluginPaths, name: &str) -> Result<Installed, String> {
 
 /// Runs `work` with a fresh folder beside the plugins, under a name that
 /// can't be a plugin's, removing it if `work` fails (on success `work`
-/// has renamed it into place).
+/// has renamed it into place, or removed it).
 fn in_temp_clone<T>(
     paths: &PluginPaths,
     work: impl FnOnce(&Path) -> Result<T, String>,
