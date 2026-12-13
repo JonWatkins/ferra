@@ -35,6 +35,11 @@ pub fn register(r: &mut CommandRegistry) {
             cx.editor.request_lsp(LspFeature::Hover)
         },
     );
+    r.register(
+        "hover_open",
+        "Open the hover in a split beside the code, to search and copy from (gK)",
+        |cx| cx.editor.open_hover_in_split(),
+    );
     let gotos = [
         (
             "goto_definition",

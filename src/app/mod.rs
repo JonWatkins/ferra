@@ -1505,6 +1505,11 @@ impl App {
                 find: find_keys,
                 terminal: terminal_keys,
                 input: input_keys,
+                hover_open: self.editor.hover().and_then(|_| {
+                    self.keymap
+                        .hint_keys(self.editor.mode(), "hover_open")
+                        .map(|keys| ui::key_label(&keys, cfg!(target_os = "macos")))
+                }),
             },
         );
     }
@@ -1836,6 +1841,11 @@ impl App {
         self.after_popup_key();
         self.editor.end_completion_unless_used();
         self.editor.snippet_after_key();
+        // Half a sequence (the `g` of `gK`, `Ctrl+K` of a chord) leaves
+        // the hover for what the whole one does.
+        if self.input.has_pending_keys() {
+            self.editor.keep_hover();
+        }
         self.editor.end_hover_unless_used();
         self.editor.search_symbols_after_key();
     }
@@ -1887,7 +1897,13 @@ impl App {
                         Ok(())
                     });
                 }
-                Outcome::InsertChar(c) => self.editor.insert_text_char(c),
+                Outcome::InsertChar(c) => {
+                    self.editor.insert_text_char(c);
+                    // Typed into a view (a hover in a split): say why not.
+                    if let Some(refused) = self.editor.refused_edit() {
+                        self.editor.set_message(Message::error(refused));
+                    }
+                }
                 Outcome::PassThrough(keys) => self.editor.terminal_keys(&keys),
                 // Like Vim, an invalid key after an operator cancels it.
                 Outcome::Unbound if self.editor.mode() == Mode::OperatorPending => {

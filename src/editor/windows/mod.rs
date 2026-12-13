@@ -724,6 +724,14 @@ impl Editor {
             self.set_mode(Mode::Normal);
             self.save_active_window();
             self.windows.active = id;
+            // A window with no tabs yet (the first, opened with a file)
+            // has one for what it shows: else the switch below would give
+            // it one for the window left's buffer too (`note_tab`).
+            if let Some(window) = self.windows.get_mut(id)
+                && window.tabs.is_empty()
+            {
+                window.tabs.push(target.document);
+            }
             self.switch_to(target.document);
             self.refresh_options();
             self.document.set_cursor(target.cursor);
@@ -776,6 +784,7 @@ impl Editor {
         self.focus_window(next);
         self.windows.layout.remove(closing);
         self.windows.windows.retain(|w| w.id != closing);
+        self.drop_hidden_views();
         Ok(())
     }
 
@@ -785,6 +794,19 @@ impl Editor {
         let active = self.windows.active;
         self.windows.layout = Layout::Window(active);
         self.windows.windows.retain(|w| w.id == active);
+        self.drop_hidden_views();
+    }
+
+    /// Views (a hover opened in a split) no window shows or has a tab for
+    /// any more are closed: there's no file to open them from again.
+    fn drop_hidden_views(&mut self) {
+        let hidden: Vec<DocumentId> = self
+            .background
+            .iter()
+            .filter(|d| d.is_view() && !self.buffer_in_a_window(d.id()))
+            .map(Document::id)
+            .collect();
+        self.background.retain(|d| !hidden.contains(&d.id()));
     }
 
     /// Window `id`'s tabs: the open buffers in its list, with the one it

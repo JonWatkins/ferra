@@ -584,6 +584,8 @@ pub struct Hover {
     /// Where the pointer rested, for a hover it showed (else it's by the
     /// cursor): the screen cell.
     pub anchor: Option<(u16, u16)>,
+    /// The word it's about (the name in a split it's opened in).
+    pub subject: Option<String>,
 }
 
 /// The HTML tags docs use (VS Code draws them): taken out of a hover, as
@@ -741,6 +743,7 @@ impl Hover {
             shown: std::cell::Cell::new(lines),
             total: std::cell::Cell::new(lines),
             anchor: None,
+            subject: None,
         }
     }
 }
@@ -1199,7 +1202,12 @@ impl Editor {
 
     /// Shows `markdown` in a popup by the cursor, until the next key.
     pub fn show_hover(&mut self, markdown: &str) {
-        self.hover = Some(Hover::new(markdown, HOVER_DOCUMENT));
+        let mut hover = Hover::new(markdown, HOVER_DOCUMENT);
+        let cursor = self.document.cursor();
+        hover.subject =
+            crate::editor::mouse_hover::Word::at(&self.document.buffer().line(cursor.row), cursor)
+                .map(|word| self.word_text(word));
+        self.hover = Some(hover);
         // Shown as it arrives, between keys: the next key is the first that
         // could close it.
         self.hover_used = true;
@@ -1225,6 +1233,11 @@ impl Editor {
             self.hover_used = true;
         }
         true
+    }
+
+    /// The key just typed leaves the hover open (it began a sequence).
+    pub fn keep_hover(&mut self) {
+        self.hover_used = true;
     }
 
     /// Called before each key.

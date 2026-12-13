@@ -63,7 +63,7 @@ space), an underline on a character.
 | `F1` (`Ctrl+Shift+P`), `F10`, `Alt` + a menu's letter, `Ctrl+G` | The command palette / the menu bar / a menu / the `:` line (`:42` goes to line 42) |
 | `Ctrl+F`, `Ctrl+H`, `Ctrl+Shift+F` | Find / replace / find in files |
 | `Ctrl+B`, `Ctrl+Shift+E`, ``Ctrl+` ``, `Ctrl+\` | The sidebar / its focus / the terminal panel / split the window |
-| `Ctrl+Space`, `F2`, `F12`, `Shift+F12`, `Ctrl+.`, `Shift+Alt+F`, `F8` `Shift+F8`, `Ctrl+Shift+O`, `Ctrl+T`, `Ctrl+K Ctrl+I` | The language server: complete / rename / definition / references / code actions / format / next and previous problem / symbols in the file / in the project / hover |
+| `Ctrl+Space`, `F2`, `F12`, `Shift+F12`, `Ctrl+.`, `Shift+Alt+F`, `F8` `Shift+F8`, `Ctrl+Shift+O`, `Ctrl+T`, `Ctrl+K Ctrl+I`, `Ctrl+K Ctrl+V` | The language server: complete / rename / definition / references / code actions / format / next and previous problem / symbols in the file / in the project / hover / the hover in a split |
 
 Quitting (`Ctrl+Q`, File → Quit) or closing a buffer (`Ctrl+W`) with
 unsaved changes asks what to do with them, as VS Code does: `s` saves
@@ -410,6 +410,7 @@ order before the sorted ones, and `//` is the last search.
 | `]b` `[b`, `:bn` `:bp` | Next / previous buffer |
 | `]d` `[d` | Next / previous diagnostic (see [Language servers](#language-servers)) |
 | `K` | Hover: what the language server says about the symbol under the cursor (`K` again scrolls) |
+| `gK` | Open the hover in a split beside the code, to search and copy from |
 | `gd` `gD` `gy` | Go to the definition, declaration, or type's definition |
 | `gr` `gI` | References, implementations: gone to if there's one, else listed in a picker |
 | `<Space>d`, `<Space>D` | Diagnostics: this file's errors and warnings, or the whole project's, in a picker (errors first) |
@@ -464,7 +465,8 @@ With `mouse = true` (the default):
 - **Rest the pointer** on a word to see what the language server says about
   it, under any problem there (`mouse-hover`, `mouse-hover-delay`); with
   **Ctrl** held, the definition's own lines instead. Moving off it, a key or
-  a click closes it; the wheel over it scrolls it.
+  a click closes it; the wheel over it scrolls it, and its **⧉ split** chip
+  opens it in a split.
 - **Drag** a tab along its row to reorder it, or onto another window to move
   it there; a file or folder in the tree onto a folder (or below the files,
   for the project's folder) to move it, after asking; a file from the tree
@@ -1304,6 +1306,11 @@ counts errors and warnings (`E1 W2`).
 `K` shows what the server knows about the symbol under the cursor (its
 signature and documentation) in a popup, with code highlighted in its
 language; `K` again scrolls a long one, and any other key closes it.
+`gK` (VS Code's keys: `Ctrl+K Ctrl+V`), or a click on the **⧉ split** chip on
+its border, opens it in a split beside the code instead: a read-only buffer
+(`[hover] name`) that stays while you work, where `/` searches and text can
+be selected and copied. Another hover opened that way replaces its text;
+closing the window (`:q`, `Ctrl+W`) closes it.
 `gd` goes to the definition, `gD` the declaration and `gy` the definition
 of its type; `gr` lists the references and `gI` the implementations (of a
 trait or interface). A single place is gone to straight away, opening its

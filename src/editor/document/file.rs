@@ -297,6 +297,8 @@ impl Document {
         let (path, is_own_file) = match (target, &self.path) {
             (None, None) => return Err(FileError::NoFileName),
             (None, Some(own)) => (own.clone(), true),
+            // A view (a hover in a split) stays one: its text saved is a copy.
+            (Some(target), None) if self.is_view() => (target.to_path_buf(), false),
             (Some(target), None) => (target.to_path_buf(), true),
             (Some(target), Some(own)) => (target.to_path_buf(), target == own),
         };

@@ -93,6 +93,9 @@ pub struct HoverView<'a> {
     lines: Vec<ShownLine>,
     /// Whether `K` scrolls it (and the border says so when there's more).
     scrolls: bool,
+    /// The "split" chip on its bottom border (`hover_open`), with its key
+    /// if bound; `None` for the completion's documentation.
+    open_chip: Option<String>,
 }
 
 /// The narrowest the completion's documentation is drawn beside the menu
@@ -108,6 +111,7 @@ impl<'a> HoverView<'a> {
             theme,
             lines,
             scrolls: true,
+            open_chip: None,
         }
     }
 
@@ -116,6 +120,31 @@ impl<'a> HoverView<'a> {
     pub fn without_scrolling(mut self) -> Self {
         self.scrolls = false;
         self
+    }
+
+    /// With the "split" chip that opens it in a split, showing `key`.
+    pub fn with_open_key(mut self, key: Option<&str>) -> Self {
+        self.open_chip = Some(match key {
+            Some(key) => format!(" ⧉ split {key} "),
+            None => " ⧉ split ".to_string(),
+        });
+        self
+    }
+
+    /// Where the "split" chip goes on its border when drawn in `area`
+    /// (left on the bottom border; not if it would crowd `K: more`).
+    pub fn open_chip(&self, area: Rect) -> Option<Rect> {
+        let width = unicode_width::UnicodeWidthStr::width(self.open_chip.as_deref()?) as u16;
+        (area.height >= 3 && area.width >= self.chip_room())
+            .then(|| Rect::new(area.x + 1, area.bottom() - 1, width, 1))
+    }
+
+    /// The width the "split" chip needs (corners, it, ` K: more `), or 0
+    /// without one.
+    fn chip_room(&self) -> u16 {
+        self.open_chip.as_deref().map_or(0, |chip| {
+            unicode_width::UnicodeWidthStr::width(chip) as u16 + " K: more ".len() as u16 + 3
+        })
     }
 
     /// The rows for a popup `width` cells wide.
@@ -221,7 +250,8 @@ impl<'a> HoverView<'a> {
     pub fn area(&self, cursor: Position, screen: Rect, above_first: bool) -> Rect {
         let width = self.text_width(screen);
         let rows = self.rows(width).len().clamp(1, MAX_HEIGHT) as u16;
-        let width = width as u16 + 4;
+        // Wide enough for the "split" chip beside `K: more`, room allowing.
+        let width = (width as u16 + 4).max(self.chip_room()).min(screen.width);
         let height = rows + 2;
         let below = (screen.y + screen.height).saturating_sub(cursor.y + 1);
         let above = cursor.y.saturating_sub(screen.y);
@@ -600,6 +630,9 @@ impl Widget for HoverView<'_> {
         if self.scrolls && scroll + shown < rows.len() {
             block = block.title_bottom(Line::from(" K: more ").right_aligned());
         }
+        if let (Some(chip), Some(_)) = (&self.open_chip, self.open_chip(area)) {
+            block = block.title_bottom(Line::from(chip.as_str()).left_aligned());
+        }
         let inner = block.inner(area);
         block.render(area, buf);
 
@@ -739,6 +772,32 @@ mod tests {
             table_cells(&"| a | `x|y` |".chars().collect::<Vec<_>>()),
             [(2, 3), (6, 11)],
             "a `|` in a code span doesn't split"
+        );
+    }
+
+    #[test]
+    fn the_split_chip_is_on_the_bottom_border_unless_too_narrow() {
+        let mut editor = crate::editor::Editor::default();
+        editor.show_hover("Some docs.");
+        let hover = editor.hover().unwrap();
+        let theme = Theme::default();
+        let area = Rect::new(0, 0, 30, 3);
+        let view = HoverView::new(hover, None, &theme).with_open_key(Some("gK"));
+        let chip = view.open_chip(area).unwrap();
+        assert_eq!((chip.x, chip.y), (1, 2));
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let bottom: String = (0..30).map(|x| buf[(x, 2)].symbol().to_string()).collect();
+        assert!(bottom.starts_with("└ ⧉ split gK ─"), "{bottom:?}");
+
+        let narrow = Rect::new(0, 0, 20, 3);
+        let view = HoverView::new(hover, None, &theme).with_open_key(Some("gK"));
+        assert_eq!(view.open_chip(narrow), None);
+        let docs = HoverView::new(hover, None, &theme);
+        assert_eq!(
+            docs.open_chip(area),
+            None,
+            "the completion's docs have none"
         );
     }
 

@@ -217,6 +217,7 @@
 "<S-Tab>" = "outdent_line"
 # Language servers: hover, and going to what the cursor's on.
 "K" = "hover"
+"gK" = "hover_open"
 "gd" = "goto_definition"
 "gD" = "goto_declaration"
 "gy" = "goto_type_definition"

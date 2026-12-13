@@ -80,6 +80,8 @@ pub struct KeyHints {
     pub terminal: TerminalKeys,
     /// A plugin's input box's (only while it's open).
     pub input: InputKeys,
+    /// The hover's "split" chip's key (`hover_open`), if bound.
+    pub hover_open: Option<String>,
 }
 
 /// Draws the whole screen and positions the terminal cursor. Returns where
@@ -498,10 +500,15 @@ pub fn draw(
                 rows,
             )
         });
-        let view = hover::HoverView::new(hover, highlights, theme);
+        let view = hover::HoverView::new(hover, highlights, theme)
+            .with_open_key(keys.hover_open.as_deref());
         let area = view.area(cursor, main, hover.anchor.is_some());
+        let chip = view.open_chip(area);
         frame.render_widget(view, area);
         map.add(area, Target::Hover);
+        if let Some(chip) = chip {
+            map.add(chip, Target::HoverOpen);
+        }
     }
 
     // The settings editor takes the windows' place (under a tab row).

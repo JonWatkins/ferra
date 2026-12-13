@@ -104,6 +104,9 @@ pub struct Document {
     file_read_only: bool,
     /// An edit was refused since last asked (`take_refused_edit`).
     refused_edit: bool,
+    /// What a read-only view of text that isn't a file is called (a hover
+    /// opened in a split: `[hover] name`); `None` for buffers and files.
+    title: Option<String>,
 }
 
 impl Document {
@@ -140,11 +143,14 @@ impl Document {
         self.detected_indent = crate::core::indent::detect(&self.buffer);
     }
 
-    /// Display name for the UI: the path as given, or `[scratch]`
-    /// (`[terminal]` for a terminal's scrollback).
+    /// Display name for the UI: the path as given, a view's title, or
+    /// `[scratch]` (`[terminal]` for a terminal's scrollback).
     pub fn name(&self) -> Cow<'_, str> {
         match &self.path {
             Some(path) => path.to_string_lossy(),
+            None if self.title.is_some() => {
+                Cow::Borrowed(self.title.as_deref().unwrap_or_default())
+            }
             None if self.read_only => Cow::Borrowed("[terminal]"),
             None => Cow::Borrowed("[scratch]"),
         }
@@ -159,7 +165,32 @@ impl Document {
         }
     }
 
-    /// Whether its text can't be changed (a terminal's scrollback).
+    /// Text to read, not edit, that isn't a file (a hover opened in a
+    /// split), called `title` and highlighted as `language`.
+    pub fn view(text: &str, title: &str, language: Option<&str>) -> Self {
+        Self {
+            read_only: true,
+            title: Some(title.to_string()),
+            language: language.map(str::to_string),
+            ..Self::with_text(text)
+        }
+    }
+
+    /// A view's text and title replaced (another hover opened in its
+    /// split), the cursor back at the start.
+    pub fn set_view_text(&mut self, text: &str, title: &str) {
+        debug_assert!(self.is_view());
+        self.buffer = Buffer::from_text(text);
+        self.cursor = Position::default();
+        self.title = Some(title.to_string());
+    }
+
+    /// Whether it's a [`Document::view`].
+    pub fn is_view(&self) -> bool {
+        self.title.is_some()
+    }
+
+    /// Whether its text can't be changed (a terminal's scrollback, a view).
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }

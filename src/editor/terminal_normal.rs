@@ -203,10 +203,14 @@ impl Editor {
     }
 
     /// Edits were refused in the scrollback: the command's error, or with
-    /// VS Code's keys (a key that edits a selection), the shell again.
+    /// VS Code's keys (a key that edits a selection), the shell again. In a
+    /// view (a hover in a split), only the error.
     pub(crate) fn refused_edit(&mut self) -> Option<String> {
         if !self.document.take_refused_edit() {
             return None;
+        }
+        if self.document.is_view() {
+            return Some(format!("{} is read-only", self.document.name()));
         }
         if self.modeless() {
             self.set_mode(Mode::Terminal);
