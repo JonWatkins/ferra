@@ -33,13 +33,22 @@
 //!   way, so the next sync starts it again, unless that's its fifth stop in
 //!   three minutes (VS Code's limit): then it stays, stopped, until
 //!   `:lsp-restart`, which also forgets the stops.
+//!
+//! - Stderr: a thread keeps the last `STDERR_LINES` lines a server writes
+//!   there (`Client::stderr`), so when it stops the editor can say why
+//!   (rustup's proxy for a component that isn't installed, say, exits at
+//!   once with one line). The output thread waits a moment for that thread
+//!   to finish before reporting `Closed`, so the lines are in by then.
 
 use crate::wake::Sender;
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader, Write};
+use std::collections::VecDeque;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -59,11 +68,68 @@ pub enum Incoming {
     Closed(ClientId),
 }
 
-/// A server's input and output, and its process if it has one.
+/// A server's input and output, its stderr, and its process if it has one.
 pub struct Streams {
     pub reader: Box<dyn BufRead + Send>,
     pub writer: Box<dyn Write + Send>,
+    pub stderr: Option<Box<dyn Read + Send>>,
     pub child: Option<Child>,
+}
+
+/// How many of the last lines a server wrote to stderr are kept.
+pub const STDERR_LINES: usize = 20;
+
+/// The longest stderr line kept, in bytes (the rest is cut off).
+const STDERR_LINE_BYTES: usize = 1000;
+
+/// How long the output thread waits for the stderr thread once the output
+/// ended (a server's child process can keep stderr open).
+const STDERR_WAIT: Duration = Duration::from_millis(500);
+
+/// Reads `stderr` to its end, keeping its last `STDERR_LINES` lines (each
+/// cut to `STDERR_LINE_BYTES`, so one endless line can't grow without end)
+/// in `kept`.
+fn keep_stderr(stderr: impl Read, kept: &Mutex<VecDeque<String>>) {
+    let mut reader = BufReader::new(stderr);
+    let mut line: Vec<u8> = Vec::new();
+    let push = |line: &mut Vec<u8>| {
+        let text = String::from_utf8_lossy(line).trim_end().to_string();
+        line.clear();
+        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.len() == STDERR_LINES {
+            kept.pop_front();
+        }
+        kept.push_back(text);
+    };
+    loop {
+        let buffer = match reader.fill_buf() {
+            Ok([]) | Err(_) => break,
+            Ok(buffer) => buffer,
+        };
+        let (taken, ended) = match buffer.iter().position(|&b| b == b'\n') {
+            Some(at) => (at + 1, true),
+            None => (buffer.len(), false),
+        };
+        let room = STDERR_LINE_BYTES.saturating_sub(line.len());
+        line.extend_from_slice(&buffer[..taken.min(room)]);
+        reader.consume(taken);
+        if ended {
+            push(&mut line);
+        }
+    }
+    if !line.is_empty() {
+        push(&mut line);
+    }
+}
+
+/// What to say a server that stopped last wrote: its last line that isn't
+/// empty or Rust's backtrace hint.
+pub fn last_words(lines: &VecDeque<String>) -> Option<&str> {
+    lines
+        .iter()
+        .rev()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty() && !l.starts_with("note: run with `RUST_BACKTRACE"))
 }
 
 /// Starts language servers. Tests replace it with one that talks to a fake
@@ -73,7 +139,7 @@ pub trait Spawner {
 }
 
 /// Runs the server's command, in the project root, talking over its stdin
-/// and stdout (its stderr is dropped).
+/// and stdout; its stderr is kept (`Client::stderr`).
 pub struct ProcessSpawner;
 
 impl Spawner for ProcessSpawner {
@@ -93,13 +159,15 @@ impl Spawner for ProcessSpawner {
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
         let stdout = child.stdout.take().expect("piped");
         let stdin = child.stdin.take().expect("piped");
+        let stderr = child.stderr.take().expect("piped");
         Ok(Streams {
             reader: Box::new(BufReader::new(stdout)),
             writer: Box::new(stdin),
+            stderr: Some(Box::new(stderr)),
             child: Some(child),
         })
     }
@@ -254,6 +322,8 @@ pub struct Client {
     pub refused: bool,
     writer: crate::outbox::Outbox,
     child: Option<Child>,
+    /// The last lines it wrote to stderr (`STDERR_LINES` at most).
+    pub stderr: Arc<Mutex<VecDeque<String>>>,
     next_request: i64,
     pending: HashMap<i64, Pending>,
     pub encoding: Encoding,
@@ -288,14 +358,29 @@ impl Client {
         let Streams {
             mut reader,
             writer,
+            stderr,
             child,
         } = spawner.spawn(config, root)?;
+        let kept = Arc::new(Mutex::new(VecDeque::new()));
+        // Disconnected once the stderr thread is done.
+        let (stderr_done, stderr_ended) = mpsc::channel::<()>();
+        if let Some(stderr) = stderr {
+            let kept = Arc::clone(&kept);
+            thread::spawn(move || {
+                keep_stderr(stderr, &kept);
+                drop(stderr_done);
+            });
+        } else {
+            drop(stderr_done);
+        }
         thread::spawn(move || {
             while let Ok(Some(message)) = read_message(&mut reader) {
                 if sender.send(Incoming::Message(id, message)).is_err() {
                     return;
                 }
             }
+            // Its last words first.
+            let _ = stderr_ended.recv_timeout(STDERR_WAIT);
             let _ = sender.send(Incoming::Closed(id));
         });
         let mut client = Client {
@@ -309,6 +394,7 @@ impl Client {
                 write_message(out, message)
             }),
             child,
+            stderr: kept,
             next_request: 1,
             pending: HashMap::new(),
             encoding: Encoding::Utf16,
@@ -1007,6 +1093,44 @@ impl Drop for Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn kept(stderr: &[u8]) -> VecDeque<String> {
+        let kept = Mutex::new(VecDeque::new());
+        keep_stderr(stderr, &kept);
+        kept.into_inner().unwrap()
+    }
+
+    #[test]
+    fn stderr_keeps_the_last_lines() {
+        let text: String = (0..30).map(|i| format!("line {i}\r\n")).collect();
+        let lines = kept(text.as_bytes());
+        assert_eq!(lines.len(), STDERR_LINES);
+        assert_eq!(lines.front().unwrap(), "line 10");
+        assert_eq!(lines.back().unwrap(), "line 29");
+    }
+
+    #[test]
+    fn a_long_stderr_line_is_cut_and_the_last_unended_one_kept() {
+        let mut text = vec![b'x'; 3 * STDERR_LINE_BYTES];
+        text.extend_from_slice(b"\nno newline");
+        let lines = kept(&text);
+        assert_eq!(lines[0].len(), STDERR_LINE_BYTES);
+        assert_eq!(lines[1], "no newline");
+    }
+
+    #[test]
+    fn last_words_skip_blank_lines_and_the_backtrace_hint() {
+        let lines: VecDeque<String> = [
+            "thread 'main' panicked",
+            "boom",
+            "",
+            "note: run with `RUST_BACKTRACE=1` env",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(last_words(&lines), Some("boom"));
+        assert_eq!(last_words(&VecDeque::new()), None);
+    }
 
     #[cfg(unix)]
     #[test]
