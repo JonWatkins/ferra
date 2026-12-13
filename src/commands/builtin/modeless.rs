@@ -223,9 +223,11 @@ pub fn register(r: &mut CommandRegistry) {
     );
     r.register(
         "indent_or_tab",
-        "Indent the selected lines, or put in a tab (Tab)",
+        "Indent the selected lines, or put in a tab (Tab), or go to a snippet's next tab stop",
         |cx| {
-            if cx.editor.selection().is_some() {
+            if !cx.editor.server_completion_showing() && cx.editor.snippet_jump(true) {
+                Ok(())
+            } else if cx.editor.selection().is_some() {
                 cx.editor.shift_selected_lines(true);
                 Ok(())
             } else {
@@ -235,9 +237,11 @@ pub fn register(r: &mut CommandRegistry) {
     );
     r.register(
         "outdent_lines",
-        "Outdent the selected lines, or the cursor's (Shift+Tab)",
+        "Outdent the selected lines, or the cursor's (Shift+Tab), or go back to a snippet's previous tab stop",
         |cx| {
-            cx.editor.shift_selected_lines(false);
+            if !cx.editor.snippet_jump(false) {
+                cx.editor.shift_selected_lines(false);
+            }
             Ok(())
         },
     );

@@ -1257,9 +1257,9 @@ fn completion_items(
                 .map(start_of)
                 .filter(|s| s.row == request.word_start().row && *s < request.word_start())
                 .unwrap_or(request.word_start());
-            let mut cursor = None;
+            let mut stops = Vec::new();
             if item["insertTextFormat"].as_u64() == Some(2) {
-                (text, cursor) = expand_snippet(&text);
+                (text, stops) = expand_snippet(&text);
             }
             let detail = [
                 item["labelDetails"]["detail"].as_str(),
@@ -1283,7 +1283,7 @@ fn completion_items(
                 .collect();
             ServerItem {
                 start,
-                cursor,
+                stops,
                 filter: item["filterText"].as_str().unwrap_or(&label).to_string(),
                 sort: item["sortText"].as_str().unwrap_or(&label).to_string(),
                 documentation: item_documentation(item, language),
@@ -1334,32 +1334,53 @@ fn items_raw(result: &Value) -> Vec<Value> {
     }
 }
 
-/// A snippet (`printf(${1:fmt}, ${2:args})$0`) as plain text, and where
-/// the cursor goes after it's put in, in chars: the first tab stop (`$1`),
-/// or else the last (`$0`). The first stop's placeholder is left out, as
-/// there's no selecting it for typing over (`printf(|, args)`); the
-/// others' text is kept.
-fn expand_snippet(snippet: &str) -> (String, Option<usize>) {
-    let mut stops = Vec::new();
-    let first_stop = (1..100)
-        .find(|n| snippet.contains(&format!("${{{n}:")) || snippet.contains(&format!("${n}")));
-    let text = expand_into(snippet, 0, &mut stops, first_stop);
-    let first = stops
-        .iter()
-        .filter(|(n, _)| *n > 0)
-        .min_by_key(|(n, _)| *n)
-        .or_else(|| stops.iter().find(|(n, _)| *n == 0))
-        .map(|&(_, at)| at);
-    (text, first)
+/// A snippet (`printf(${1:fmt}, ${2:args})$0`) as plain text
+/// (`printf(fmt, args)`), and its tab stops in the order they're visited
+/// (`$1`, `$2`..., then `$0`), each as the char ranges in the text where it
+/// is: more than one when it's mirrored (`${1:x} = $1`). A mirror without
+/// text of its own gets its stop's placeholder; a choice (`${1|a,b|}`) its
+/// first. A snippet with no `$0` ends with one anyway (VS Code's final
+/// stop), unless it has no stops at all.
+fn expand_snippet(snippet: &str) -> (String, Vec<Vec<(usize, usize)>>) {
+    // Each stop's placeholder first, for the mirrors that come before it.
+    let mut placeholders = HashMap::new();
+    expand_into(snippet, 0, &mut Vec::new(), &mut placeholders);
+    let mut found = Vec::new();
+    let text = expand_into(snippet, 0, &mut found, &mut placeholders);
+    let mut numbers: Vec<u32> = found.iter().map(|&(n, ..)| n).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    // `$0` (the end) last.
+    if numbers.first() == Some(&0) {
+        numbers.rotate_left(1);
+    } else if !numbers.is_empty() {
+        let end = text.chars().count();
+        found.push((0, end, end));
+        numbers.push(0);
+    }
+    let stops = numbers
+        .into_iter()
+        .map(|n| {
+            let mut ranges: Vec<(usize, usize)> = found
+                .iter()
+                .filter(|&&(m, ..)| m == n)
+                .map(|&(_, start, end)| (start, end))
+                .collect();
+            ranges.sort_unstable();
+            ranges
+        })
+        .collect();
+    (text, stops)
 }
 
 /// Expands `snippet`, whose text starts `offset` chars in, noting each tab
-/// stop's number and place in `stops`.
+/// stop's number and char range in `stops`, and each stop's placeholder in
+/// `placeholders` (the first one met; a bare `$1` is given it).
 fn expand_into(
     snippet: &str,
     offset: usize,
-    stops: &mut Vec<(u32, usize)>,
-    blank: Option<u32>,
+    stops: &mut Vec<(u32, usize, usize)>,
+    placeholders: &mut HashMap<u32, String>,
 ) -> String {
     let mut out = String::new();
     let mut len = 0;
@@ -1381,15 +1402,16 @@ fn expand_into(
             }
             '$' if chars.peek().is_some_and(char::is_ascii_digit) => {
                 if let Some(n) = number(&mut chars) {
-                    stops.push((n, offset + len));
+                    let text = placeholders.get(&n).cloned().unwrap_or_default();
+                    let width = text.chars().count();
+                    stops.push((n, offset + len, offset + len + width));
+                    out.push_str(&text);
+                    len += width;
                 }
             }
             '$' if chars.peek() == Some(&'{') => {
                 chars.next();
                 let n = number(&mut chars);
-                if let Some(n) = n {
-                    stops.push((n, offset + len));
-                }
                 // `${1:text}` keeps `text` (which may nest); `${1|a,b|}`
                 // the first choice.
                 let mut depth = 1;
@@ -1407,16 +1429,21 @@ fn expand_into(
                     }
                     inner.push(c);
                 }
-                let inner = if n.is_some() && n == blank {
-                    String::new()
-                } else if let Some(rest) = inner.strip_prefix(':') {
-                    expand_into(rest, offset + len, stops, blank)
+                let inner = if let Some(rest) = inner.strip_prefix(':') {
+                    expand_into(rest, offset + len, stops, placeholders)
                 } else if let Some(choices) = inner.strip_prefix('|') {
                     choices.split([',', '|']).next().unwrap_or("").to_string()
+                } else if let Some(n) = n {
+                    placeholders.get(&n).cloned().unwrap_or_default()
                 } else {
                     String::new()
                 };
-                len += inner.chars().count();
+                let width = inner.chars().count();
+                if let Some(n) = n {
+                    stops.push((n, offset + len, offset + len + width));
+                    placeholders.entry(n).or_insert_with(|| inner.clone());
+                }
+                len += width;
                 out.push_str(&inner);
             }
             _ => {
@@ -1556,34 +1583,58 @@ mod tests {
     }
 
     #[test]
-    fn snippets_become_text_with_the_cursors_place() {
+    fn snippets_become_text_with_their_tab_stops() {
         let expand = |s: &str| expand_snippet(s);
-        // The first stop's placeholder is left for typing in.
         assert_eq!(
             expand("area(${1:r}, ${2:s})$0"),
-            ("area(, s)".into(), Some(5))
+            (
+                "area(r, s)".into(),
+                vec![vec![(5, 6)], vec![(8, 9)], vec![(10, 10)]]
+            ),
+            "in order, $0 last"
         );
         assert_eq!(
             expand("if ${1:x} {\n\t$0\n}"),
-            ("if  {\n\t\n}".into(), Some(3))
+            ("if x {\n\t\n}".into(), vec![vec![(3, 4)], vec![(8, 8)]])
         );
         assert_eq!(
             expand("color: $0;"),
-            ("color: ;".into(), Some(7)),
+            ("color: ;".into(), vec![vec![(7, 7)]]),
             "only $0"
         );
         assert_eq!(
             expand("a ${2:b ${1:c}}"),
-            ("a b ".into(), Some(4)),
-            "nested $1"
+            (
+                "a b c".into(),
+                vec![vec![(4, 5)], vec![(2, 5)], vec![(5, 5)]]
+            ),
+            "nested"
         );
-        assert_eq!(expand("area()$0"), ("area()".into(), Some(6)));
+        assert_eq!(
+            expand("${1:x} = $1; $1"),
+            (
+                "x = x; x".into(),
+                vec![vec![(0, 1), (4, 5), (7, 8)], vec![(8, 8)]]
+            ),
+            "mirrors get the placeholder"
+        );
+        assert_eq!(
+            expand("$1 == ${1:y}"),
+            ("y == y".into(), vec![vec![(0, 1), (5, 6)], vec![(6, 6)]]),
+            "even before it"
+        );
+        assert_eq!(expand("area()$0"), ("area()".into(), vec![vec![(6, 6)]]));
         assert_eq!(
             expand("${1|one,two|}"),
-            ("one".into(), Some(0)),
+            ("one".into(), vec![vec![(0, 3)], vec![(3, 3)]]),
             "a choice: the first"
         );
-        assert_eq!(expand("cost \\$5"), ("cost $5".into(), None));
+        assert_eq!(expand("cost \\$5"), ("cost $5".into(), vec![]));
+        assert_eq!(
+            expand("${12:a}${3}"),
+            ("a".into(), vec![vec![(1, 1)], vec![(0, 1)], vec![(1, 1)]]),
+            "by number, not by place; a $0 at the end"
+        );
     }
 
     #[test]

@@ -123,6 +123,9 @@ pub struct Completed {
     pub text: String,
     /// Where the cursor went, in characters into `text`.
     pub cursor: usize,
+    /// It's the snippet the step before put in, as it is now: it replaces
+    /// that step and the keys since (`snippet.rs`).
+    pub continues: bool,
 }
 
 impl WordCompletion {
@@ -400,6 +403,7 @@ impl Editor {
             removed,
             text,
             cursor,
+            continues: false,
         });
     }
 
@@ -428,6 +432,7 @@ impl Editor {
             removed,
             text,
             cursor,
+            continues: false,
         });
     }
 

@@ -15,15 +15,44 @@ pub fn register(r: &mut CommandRegistry) {
             Ok(())
         },
     );
-    r.register("insert_tab", "Insert one level of indentation, or take the language server's completion when its menu is up", |cx| {
+    r.register("insert_tab", "Insert one level of indentation, take the language server's completion when its menu is up, or go to a snippet's next tab stop", |cx| {
         if cx.editor.server_completion_showing() {
             cx.editor.accept_completion();
+            return Ok(());
+        }
+        if cx.editor.snippet_jump(true) {
             return Ok(());
         }
         cx.editor.insert_indent_level();
         cx.editor.note_typed("\t");
         Ok(())
     });
+    r.register(
+        "insert_shift_tab",
+        "Go back to a snippet's previous tab stop, or take one level of indentation off the line (<S-Tab> in insert mode)",
+        |cx| {
+            if !cx.editor.snippet_jump(false) {
+                cx.editor.shift_line_keeping_cursor(false);
+            }
+            Ok(())
+        },
+    );
+    r.register(
+        "snippet_next",
+        "Go to the snippet's next tab stop (Tab while filling one in)",
+        |cx| {
+            cx.editor.snippet_jump(true);
+            Ok(())
+        },
+    );
+    r.register(
+        "snippet_prev",
+        "Go back to the snippet's previous tab stop (Shift+Tab while filling one in)",
+        |cx| {
+            cx.editor.snippet_jump(false);
+            Ok(())
+        },
+    );
     r.register(
         "insert_outdent",
         "Take one level of indentation off the line, keeping the cursor on its text (<S-Tab>, <C-d> in insert mode)",
@@ -132,6 +161,9 @@ pub fn register(r: &mut CommandRegistry) {
         "delete_char_backward",
         "Delete character before cursor",
         |cx| {
+            if cx.editor.delete_snippet_placeholder() {
+                return Ok(());
+            }
             for _ in 0..cx.count() {
                 if cx.editor.replacing() {
                     cx.editor.backspace_replacing();
@@ -155,6 +187,9 @@ pub fn register(r: &mut CommandRegistry) {
         "delete_char_forward",
         "Delete character under cursor, joining lines at line end",
         |cx| {
+            if cx.editor.delete_snippet_placeholder() {
+                return Ok(());
+            }
             for _ in 0..cx.count() {
                 cx.editor.document.delete_forward();
             }

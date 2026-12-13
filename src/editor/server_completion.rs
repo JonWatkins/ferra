@@ -49,9 +49,9 @@
 //!   (TypeScript's filter text has the `.`, clangd's doesn't, which it only
 //!   sends with `editsNearCursor`).
 //! - Snippets (ferra says it supports them: the CSS and HTML servers complete
-//!   nothing otherwise) go in as text (`expand_snippet`): later placeholders'
-//!   text kept, the first stop's left empty, and taking the item puts the
-//!   cursor there (`call(|)`), or at `$0`. There's no moving on to later stops.
+//!   nothing otherwise) go in as text (`expand_snippet`), placeholders' text
+//!   kept, with their tab stops; taking one starts a snippet session at its
+//!   first stop (`editor/snippet.rs`).
 //! - `<C-y>` and `<Tab>` (`insert_tab` checks for the menu) take the chosen
 //!   item or the first, and make its other edits (last first, the cursor moved
 //!   with text edited before it). Items whose import comes only on asking (the
@@ -99,9 +99,10 @@ pub struct ServerItem {
     /// place of a `.` typed).
     pub text: String,
     pub start: Position,
-    /// Where the cursor goes in `text` (in chars) once it's taken: a
-    /// snippet's first tab stop. `None`: after it.
-    pub cursor: Option<usize>,
+    /// A snippet's tab stops, in the order they're visited (`$0` last):
+    /// each the char ranges in `text` where it is (more than one when
+    /// it's mirrored). Empty for plain text.
+    pub stops: Vec<Vec<(usize, usize)>>,
     /// What typing is matched against, and the server's order.
     pub filter: String,
     pub sort: String,
@@ -434,24 +435,29 @@ impl Editor {
                 reply: Reply::Typing,
             });
         }
-        // A snippet's cursor place: counted from the completion's start
-        // (where its text is), past what's before the item's own start.
-        if let Some(at) = item.cursor {
+        // A snippet's stops: counted from the completion's start (where
+        // its text is), past what's before the item's own start.
+        let snippet = (!item.stops.is_empty()).then(|| {
             let text = &completion.items[i];
             let before = text.chars().count() - item.text.chars().count();
-            let mut place = completion.start;
-            for c in text.chars().take(before + at) {
-                place = if c == '\n' {
-                    Position::new(place.row + 1, 0)
-                } else {
-                    place.with_col(place.col + 1)
-                };
-            }
-            self.document.set_cursor(place);
-        }
+            let shift = |ranges: &Vec<(usize, usize)>| {
+                ranges
+                    .iter()
+                    .map(|&(s, e)| (before + s, before + e))
+                    .collect::<Vec<_>>()
+            };
+            let stops: Vec<_> = item.stops.iter().map(shift).collect();
+            (completion.start, text.clone(), stops)
+        });
         let edits = item.other_edits.clone();
+        if let Some((start, text, stops)) = snippet {
+            self.start_snippet(start, &text, stops);
+        }
         // Before the other edits, which can move the text.
         self.note_completed_cursor();
+        if let Some(completed) = &self.completed {
+            self.note_snippet_removed(completed.removed);
+        }
         self.make_other_edits(edits);
     }
 
@@ -566,7 +572,12 @@ impl Editor {
             .into_iter()
             .filter(|(from, to, _)| !(*to > start && *from < cursor))
             .collect();
+        // A snippet's placeholder stays selected.
+        let on_stop = self.on_snippet_stop();
         self.apply_text_edits(edits);
+        if on_stop {
+            self.reenter_snippet_stop();
+        }
     }
 }
 

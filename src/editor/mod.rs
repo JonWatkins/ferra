@@ -26,6 +26,7 @@ mod replace;
 mod search;
 pub mod server_completion;
 pub mod signature;
+pub mod snippet;
 pub use search::{SearchDone, SearchHit};
 mod block;
 mod brackets;
@@ -347,6 +348,8 @@ pub struct Editor {
     completion_used: bool,
     /// The last completion step, for the app to take for `.`.
     completed: Option<completion::Completed>,
+    /// A snippet's tab stops being filled in (`snippet.rs`).
+    snippet: Option<snippet::SnippetSession>,
     /// Text typed by `I`/`A`/`c` on a block's first row, copied to the
     /// others when insert mode ends.
     block_insert: Option<block::BlockInsert>,
@@ -768,6 +771,8 @@ impl Editor {
     /// that it (and the command that started it, like `o` or `cw`) undoes as
     /// one step.
     pub fn finish_command(&mut self) {
+        // A snippet's mirrors join the command's undo step.
+        self.snippet_sync();
         self.enforce_cursor_rules();
         // A `#!` line typed into a new file can change its language, and so
         // the options its language sets.
@@ -792,6 +797,8 @@ impl Editor {
                 {
                     self.document.commit();
                 }
+                // A snippet's placeholder (Vim's keys) is typed over.
+                self.replace_snippet_placeholder();
                 if self.replacing.is_some() {
                     self.type_replacing(c);
                 } else if !self.auto_pair(c) {

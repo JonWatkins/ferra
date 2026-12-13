@@ -1828,6 +1828,7 @@ impl App {
         self.follow_quick_open();
         self.after_popup_key();
         self.editor.end_completion_unless_used();
+        self.editor.snippet_after_key();
         self.editor.end_hover_unless_used();
         self.editor.search_symbols_after_key();
     }
