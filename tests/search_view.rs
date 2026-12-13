@@ -361,7 +361,7 @@ fn preserve_case_replaces_each_match_in_its_case() {
     keys(&mut app, "<Tab>omega<C-t>");
     assert!(app.editor().project_search().fields.preserve_case);
     let rows = render(&mut app, 70, 20).rows.join("\n");
-    assert!(rows.contains("AB  All"), "its chip: {rows}");
+    assert!(rows.contains("AB   All"), "its chip: {rows}");
     assert!(rows.contains("AlphaOmega is first"), "the preview: {rows}");
     keys(&mut app, "<CR>y");
     app.wait_for_background();
@@ -385,5 +385,39 @@ fn a_line_changed_since_the_search_isnt_replaced() {
         message(&app).contains("changed since the search"),
         "{}",
         message(&app)
+    );
+}
+
+#[test]
+fn the_activity_bar_opens_search_ready_to_type() {
+    let _cwd = CWD.lock().unwrap_or_else(|e| e.into_inner());
+    let _project = project(FILES);
+    let mut app = app_with_config("[editor]\nicons = \"plain\"\n");
+    keys(&mut app, ":activity search<CR>");
+    assert_eq!(app.editor().mode(), Mode::Find, "typing in the query");
+    // Letters are the query's, not the sidebar's keys (`a` is new file).
+    keys(&mut app, "alpha");
+    app.wait_for_background();
+    assert_eq!(app.editor().search_status(), "3 results in 2 files");
+    // The replace field says what it is even with the keys.
+    keys(&mut app, "<Tab>");
+    let rows = render(&mut app, 70, 20).rows;
+    let screen = rows.join("\n");
+    let replace = rows.iter().position(|r| r.contains("Replace")).unwrap();
+    let query = rows.iter().position(|r| r.contains("alpha ")).unwrap();
+    assert_eq!(replace, query + 2, "a row apart: {screen}");
+    assert_eq!(
+        rows[query + 4]
+            .trim_start()
+            .split("│")
+            .next()
+            .unwrap()
+            .trim(),
+        "3 results in 2 files",
+        "the status, a row under the replacement: {screen}"
+    );
+    assert!(
+        rows[query + 5].split("│").next().unwrap().trim().is_empty(),
+        "{screen}"
     );
 }

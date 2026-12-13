@@ -43,7 +43,8 @@ fn an_open_folder_has_the_open_icon_and_names_keep_their_column() {
         let rows = render(app, 60, 30).rows;
         let src = rows.iter().position(|r| r.contains("src")).unwrap();
         let tree_top = rows.iter().position(|r| r.contains("FERRA")).unwrap();
-        for _ in 0..(src - tree_top - 1) {
+        // Under the title and its gap.
+        for _ in 0..(src - tree_top - 2) {
             keys(app, "j");
         }
         keys(app, "l");

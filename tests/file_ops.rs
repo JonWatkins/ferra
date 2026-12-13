@@ -432,7 +432,7 @@ fn dragging_in_the_tree_moves_after_asking() {
     let from = find(&mut app, "notes.txt");
     drag(&mut app, from, (from.0, 18));
     let shown = common::render(&mut app, 80, 20).rows.join("\n");
-    assert!(shown.contains("into the project's folder?"), "{shown}");
+    assert!(shown.contains("Move notes.txt into the project"), "{shown}");
     keys(&mut app, "y");
     assert!(project.path("notes.txt").exists());
 

@@ -288,10 +288,16 @@ impl Editor {
             && self.sidebar_view_names().get(self.sidebar_view) == Some(&name);
         if shown {
             self.toggle_sidebar();
-            Ok(())
-        } else {
-            self.open_sidebar_view(name)
+            return Ok(());
         }
+        self.open_sidebar_view(name)?;
+        // Search: ready to type the query (as VS Code's), what's there
+        // selected so typing replaces it.
+        if name == "search" {
+            self.project_search.fields.find.select_all();
+            self.search_focus_query();
+        }
+        Ok(())
     }
 
     /// `:open_config`: the config file (made if there isn't one yet).

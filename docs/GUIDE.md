@@ -495,8 +495,9 @@ it open. `:explorer` (or `:Explore`) opens and closes it, as does `q` in it.
 
 ```text
  FERRA                        │   1 fn main() {
- ▾ src                        │   2     println!("hi");
-   ▸ ui                       │   3 }
+                              │   2     println!("hi");
+ ▾ src                        │   3 }
+   ▸ ui                       │
      main.rs                ● │
    Cargo.toml                 │
 ```
@@ -523,7 +524,7 @@ It lists the folder ferra started in, folders first, leaving out what
 current file is highlighted and files with unsaved changes have a `●`.
 Switching buffers reveals the new one's file in the tree (opening the
 folders down to it), focus staying in the editor; `tree-follows-buffer =
-false` turns that off. `sidebar-width` (30 columns, at most half the screen) sets its width; the
+false` turns that off. `sidebar-width` (36 columns, at most half the screen) sets its width; the
 colours are the `ui.sidebar.*` theme scopes.
 
 To find a file in the tree, press `/` (`Ctrl+F` with VS Code's keys) and
@@ -535,8 +536,10 @@ capital makes it match case. With a `/` in it, it matches the path from
 the project folder (`ui/vi` finds `src/ui/view.rs`).
 
 ```text
- FERRA
-  view                      2
+ FERRA                 2 found
+
+  view
+
  ▾ src
    ▾ ui
        view.rs

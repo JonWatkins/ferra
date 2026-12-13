@@ -2,7 +2,8 @@
 //!
 //! ```text
 //!  FERRA                │
-//!  ▾ src                │ fn main() {
+//!                       │ fn main() {
+//!  ▾ src                │
 //!    ▸ ui               │
 //!      main.rs      ●   │
 //!    Cargo.toml         │
@@ -151,17 +152,17 @@ impl<'a> SidebarView<'a> {
         self
     }
 
-    /// The tree's rows: under the title, and the filter's field while it's
-    /// open.
+    /// The tree's rows: under the title, and the filter's field and a gap
+    /// while it's open.
     pub fn list(explorer: &Explorer, area: Rect) -> Rect {
         let list = list_area(area);
         if explorer.filter().is_none() {
             return list;
         }
-        list_area(list)
+        below(list, 2)
     }
 
-    /// The filter's field, under the title (while it's open).
+    /// The filter's field, under the title and its gap (while it's open).
     pub fn filter_field(area: Rect) -> Rect {
         let list = list_area(area);
         Rect::new(
@@ -208,14 +209,16 @@ fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The rows under the title.
+/// The rows under the title and the gap under it (every view has one, so
+/// what's under the title has room).
 fn list_area(area: Rect) -> Rect {
-    Rect::new(
-        area.x,
-        area.y + 1.min(area.height),
-        area.width,
-        area.height.saturating_sub(1),
-    )
+    below(area, 2)
+}
+
+/// `area` without its first `rows` rows.
+fn below(area: Rect, rows: u16) -> Rect {
+    let rows = rows.min(area.height);
+    Rect::new(area.x, area.y + rows, area.width, area.height - rows)
 }
 
 impl Widget for SidebarView<'_> {
@@ -240,18 +243,17 @@ impl Widget for SidebarView<'_> {
             let typing = self.focused && filter.typing();
             super::search::draw_field(buf, field, &filter.query, "Filter files", typing, theme);
             // How many matched (… while the files are still being listed),
-            // after the text if there's room.
+            // at the title's end if there's room.
             if filter.active() {
                 let count = filter.matches();
                 let label = match (filter.loading(), filter.truncated()) {
                     (true, _) => "…".to_string(),
-                    (false, true) => format!("{count}+"),
-                    (false, false) => count.to_string(),
+                    (false, true) => format!("{count}+ found "),
+                    (false, false) => format!("{count} found "),
                 };
-                let text = filter.query.text().width() as u16;
-                let x = field.right().saturating_sub(label.width() as u16 + 1);
-                if x > field.x + text + 2 {
-                    buf.set_string(x, field.y, label, theme.get("ui.find.count"));
+                let x = area.right().saturating_sub(label.width() as u16);
+                if x > area.x + name.width() as u16 + 2 {
+                    buf.set_string(x, area.y, label, theme.get("ui.find.count"));
                 }
             }
         }
@@ -555,6 +557,22 @@ impl Widget for PluginViewWidget<'_> {
             );
             return;
         }
+        // One line of one span is a message ("No symbols yet..."): wrapped,
+        // rather than cut at the sidebar's edge.
+        if let [line] = self.view.lines.as_slice()
+            && let [span] = line.as_slice()
+        {
+            let style = span.style.as_deref().map_or(base, |scope| theme.get(scope));
+            let width = list.width.saturating_sub(2).max(1) as usize;
+            for (row, text) in wrap_words(&span.text, width)
+                .iter()
+                .take(list.height as usize)
+                .enumerate()
+            {
+                buf.set_stringn(list.x + 1, list.y + row as u16, text, width, style);
+            }
+            return;
+        }
         let first = self.view.first_shown(list.height as usize);
         let width = list.width.saturating_sub(1) as usize;
         for (row, (index, line)) in self
@@ -593,10 +611,31 @@ impl Widget for PluginViewWidget<'_> {
     }
 }
 
+/// `text` in lines of at most `width` columns, broken between words (a
+/// word wider than that is cut).
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.width() + 1 + word.width() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines.into_iter().map(|l| truncate_end(&l, width)).collect()
+}
+
 /// The Source Control view: what's staged, what's changed, and the keys.
 ///
 /// ```text
 ///  SOURCE CONTROL      ⎇ main
+///
 ///  STAGED (1)
 ///    M main.rs  src
 ///  CHANGES (2)
@@ -620,10 +659,11 @@ impl<'a> GitViewWidget<'a> {
         }
     }
 
-    /// The rows of its list (the keys' hint row left out).
+    /// The rows of its list (the keys' hint rows, and a gap above them,
+    /// left out).
     pub fn list(area: Rect) -> Rect {
         let list = list_area(area);
-        let hint = if list.height > 5 { 2 } else { 0 };
+        let hint = if list.height > 6 { 3 } else { 0 };
         Rect::new(list.x, list.y, list.width, list.height - hint)
     }
 }
@@ -744,7 +784,7 @@ impl Widget for GitViewWidget<'_> {
         // The keys, at the bottom, over two lines (so they fit at the
         // sidebar's usual width).
         let list_full = list_area(area);
-        if list_full.height > 5 {
+        if list_full.height > 6 {
             let style = theme.get("ui.sidebar.empty");
             for (i, hint) in [" s stage  u unstage", " x discard  c commit"]
                 .iter()
@@ -789,11 +829,12 @@ mod tests {
         let mut tree = Explorer::new(&root);
         tree.reveal(&root.join("src/main.rs"));
         let theme = Theme::default();
-        let (rows, _) = render(SidebarView::new(&tree, &theme), 20, 5);
+        let (rows, _) = render(SidebarView::new(&tree, &theme), 20, 6);
         assert_eq!(
             rows,
             [
                 " DEMO               ",
+                "                    ",
                 " ▾ src              ",
                 "     main.rs        ",
                 "   a-rather-long-fi…",
@@ -813,15 +854,15 @@ mod tests {
         let view = SidebarView::new(&tree, &theme)
             .focused(true)
             .modified([main.as_path()]);
-        let (rows, buf) = render(view, 20, 4);
-        assert_eq!(rows[2], "     main.rs      ● ");
+        let (rows, buf) = render(view, 20, 5);
+        assert_eq!(rows[3], "     main.rs      ● ");
         let selected = theme.get("ui.sidebar.selected").bg;
         assert!(selected.is_some());
-        assert_eq!(buf[(0, 2)].bg, selected.unwrap(), "the whole row");
-        assert_ne!(buf[(0, 1)].bg, selected.unwrap());
+        assert_eq!(buf[(0, 3)].bg, selected.unwrap(), "the whole row");
+        assert_ne!(buf[(0, 2)].bg, selected.unwrap());
 
-        let position = SidebarView::cursor_position(&tree, Rect::new(0, 0, 20, 4));
-        assert_eq!(position, Some(Position::new(5, 2)), "at the name");
+        let position = SidebarView::cursor_position(&tree, Rect::new(0, 0, 20, 5));
+        assert_eq!(position, Some(Position::new(5, 3)), "at the name");
     }
 
     #[test]
@@ -833,23 +874,23 @@ mod tests {
         let theme = crate::config::Config::default().theme;
         let main = root.join("src/main.rs");
         let view = SidebarView::new(&tree, &theme).read_only([main.as_path()]);
-        let (rows, _) = render(view, 20, 4);
-        assert_eq!(rows[2], "     main.rs   [RO] ");
+        let (rows, _) = render(view, 20, 5);
+        assert_eq!(rows[3], "     main.rs   [RO] ");
         let view = SidebarView::new(&tree, &theme)
             .read_only([main.as_path()])
             .modified([main.as_path()]);
-        let (rows, _) = render(view, 20, 4);
-        assert_eq!(rows[2], "     main.rs [RO] ● ");
+        let (rows, _) = render(view, 20, 5);
+        assert_eq!(rows[3], "     main.rs [RO] ● ");
         // Too narrow for the name and the mark: the name wins.
         let view = SidebarView::new(&tree, &theme).read_only([main.as_path()]);
-        let (rows, _) = render(view, 10, 4);
-        assert_eq!(rows[2], "     main…");
+        let (rows, _) = render(view, 10, 5);
+        assert_eq!(rows[3], "     main…");
         let (rows, _) = render(
             SidebarView::new(&tree, &theme).read_only([main.as_path()]),
             13,
-            4,
+            5,
         );
-        assert_eq!(rows[2], "     m… [RO] ");
+        assert_eq!(rows[3], "     m… [RO] ");
     }
 
     #[test]
@@ -877,18 +918,19 @@ mod tests {
         let theme = crate::config::Config::default().theme;
         let view = editor.plugin_view().unwrap();
 
-        let area = Rect::new(0, 0, 20, 4);
+        let area = Rect::new(0, 0, 20, 5);
         let mut buf = Buffer::empty(area);
         PluginViewWidget::new(view, true, &theme).render(area, &mut buf);
         let row = |y: u16| -> String { (0..20).map(|x| buf[(x, y)].symbol()).collect() };
         assert_eq!(row(0).trim_end(), " TODOS");
-        assert_eq!(row(1).trim_end(), " first", "level with the title");
-        assert_eq!(row(2).trim_end(), " second");
-        assert_eq!(buf[(0, 2)].bg, theme.get("ui.sidebar.selected").bg.unwrap());
-        assert_eq!(buf[(2, 2)].fg, theme.get("keyword").fg.unwrap());
+        assert_eq!(row(1).trim_end(), "", "a gap under the title");
+        assert_eq!(row(2).trim_end(), " first", "level with the title");
+        assert_eq!(row(3).trim_end(), " second");
+        assert_eq!(buf[(0, 3)].bg, theme.get("ui.sidebar.selected").bg.unwrap());
+        assert_eq!(buf[(2, 3)].fg, theme.get("keyword").fg.unwrap());
         assert_eq!(
             PluginViewWidget::cursor_position(view, area),
-            Some(Position::new(1, 2))
+            Some(Position::new(1, 3))
         );
 
         let (titles, shown) = editor.sidebar_tabs();
@@ -899,6 +941,37 @@ mod tests {
         assert_eq!(
             buf[(26, 0)].fg,
             theme.get("ui.sidebar.tab.active").fg.unwrap()
+        );
+    }
+
+    #[test]
+    fn a_views_one_message_is_wrapped() {
+        use crate::editor::popup::PopupSpan;
+        use crate::editor::sidebar_views::ViewSpec;
+        let mut editor = crate::editor::Editor::default();
+        editor.add_sidebar_views(vec![ViewSpec {
+            name: "notes".into(),
+            title: "Notes".into(),
+            ..ViewSpec::default()
+        }]);
+        editor.open_sidebar_view("notes").unwrap();
+        editor.set_plugin_view_lines(
+            "notes",
+            vec![vec![PopupSpan {
+                text: "No symbols yet (they come from a language server)".into(),
+                style: Some("ui.sidebar.empty".into()),
+            }]],
+        );
+        let theme = crate::config::Config::default().theme;
+        let area = Rect::new(0, 0, 24, 6);
+        let mut buf = Buffer::empty(area);
+        PluginViewWidget::new(editor.plugin_view().unwrap(), false, &theme).render(area, &mut buf);
+        let row = |y: u16| -> String { (0..24).map(|x| buf[(x, y)].symbol()).collect() };
+        assert_eq!(
+            (2..5)
+                .map(|y| row(y).trim_end().to_string())
+                .collect::<Vec<_>>(),
+            [" No symbols yet (they", " come from a language", " server)"]
         );
     }
 
@@ -915,23 +988,23 @@ mod tests {
             (root.join("a-rather-long-file-name.txt"), 'U'),
         ]);
         let view = SidebarView::new(&tree, &theme).git(marks);
-        let (rows, buf) = render(view, 20, 4);
-        assert_eq!(rows[2], "     main.rs      M ");
+        let (rows, buf) = render(view, 20, 5);
+        assert_eq!(rows[3], "     main.rs      M ");
         assert_eq!(
-            buf[(18, 2)].fg,
+            buf[(18, 3)].fg,
             theme.get("ui.sidebar.git.modified").fg.unwrap()
         );
         assert_eq!(
-            buf[(5, 2)].fg,
+            buf[(5, 3)].fg,
             theme.get("ui.sidebar.git.modified").fg.unwrap(),
             "the name too"
         );
         assert_eq!(
-            buf[(3, 1)].fg,
+            buf[(3, 2)].fg,
             theme.get("ui.sidebar.git.folder").fg.unwrap(),
             "src has changes"
         );
-        assert!(rows[3].ends_with("U "), "{rows:?}");
+        assert!(rows[4].ends_with("U "), "{rows:?}");
     }
 
     #[test]
@@ -950,21 +1023,21 @@ mod tests {
         let view = SidebarView::new(&tree, &theme)
             .git(HashMap::from([(root.join("src/main.rs"), 'M')]))
             .diagnostics(files);
-        let (rows, buf) = render(view, 20, 4);
+        let (rows, buf) = render(view, 20, 5);
         let fg = |scope: &str| theme.get(scope).fg.unwrap();
         assert_eq!(
-            buf[(3, 1)].fg,
+            buf[(3, 2)].fg,
             fg("ui.sidebar.diagnostic.error"),
             "src: the worst"
         );
         assert_eq!(
-            buf[(5, 2)].fg,
+            buf[(5, 3)].fg,
             fg("ui.sidebar.diagnostic.warning"),
             "over git's colour"
         );
-        assert_eq!(rows[2], "     main.rs      M ", "git's letter stays");
-        assert_eq!(buf[(18, 2)].fg, fg("ui.sidebar.git.modified"));
-        assert_eq!(buf[(3, 3)].fg, fg("ui.sidebar.diagnostic.warning"));
+        assert_eq!(rows[3], "     main.rs      M ", "git's letter stays");
+        assert_eq!(buf[(18, 3)].fg, fg("ui.sidebar.git.modified"));
+        assert_eq!(buf[(3, 4)].fg, fg("ui.sidebar.diagnostic.warning"));
     }
 
     #[test]

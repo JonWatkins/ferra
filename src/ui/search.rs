@@ -3,10 +3,13 @@
 //!
 //! ```text
 //!  SEARCH
-//!  alpha            Aa W .*
 //!
-//!  Replace           AB All
+//!  alpha            Aa  W  .*
+//!
+//!  Replace              AB  All
+//!
 //!  3 results in 2 files
+//!
 //!  ▾ main.rs src          2
 //!      fn alpha() {}
 //!      let b = alpha();
@@ -28,9 +31,15 @@ use crate::editor::project_search::SearchRow;
 /// The toggles after the field: the chip, plain and with a Nerd Font.
 const TOGGLES: [(&str, &str); 3] = [("Aa", "\u{eab1}"), ("W", "\u{eb7e}"), (".*", "\u{eb38}")];
 
-/// Rows above the results: the title, the query, a gap, the replacement,
-/// the status.
-const HEAD: u16 = 5;
+/// Rows above the results: the title, the query, the replacement and the
+/// status, each with a gap under it.
+const HEAD: u16 = 8;
+
+/// The query's row, under the title and its gap.
+const QUERY_ROW: u16 = 2;
+
+/// The status's row ("3 results in 2 files"), under the replacement's gap.
+const STATUS_ROW: u16 = 6;
 
 /// How far below the query the replace field is (a blank row between
 /// them, as in the find box).
@@ -102,9 +111,10 @@ impl<'a> SearchViewWidget<'a> {
 
     /// Where the field and the toggles go.
     fn hits(editor: &Editor, area: Rect) -> SearchHits {
-        let y = area.y + 1;
+        let y = area.y + QUERY_ROW;
         let chips = Self::chips(editor);
-        let chips_width: u16 = chips.iter().map(|c| c.width() as u16 + 2).sum();
+        // A space between the chips.
+        let chips_width: u16 = chips.iter().map(|c| c.width() as u16 + 3).sum::<u16>() - 1;
         let right = area.right().saturating_sub(1);
         let mut x = right.saturating_sub(chips_width);
         let toggles = chips
@@ -112,7 +122,7 @@ impl<'a> SearchViewWidget<'a> {
             .map(|chip| {
                 let width = chip.width() as u16 + 2;
                 let rect = Rect::new(x, y, width, 1);
-                x += width;
+                x += width + 1;
                 rect
             })
             .collect();
@@ -131,7 +141,7 @@ impl<'a> SearchViewWidget<'a> {
         );
         let preserve_width = Self::preserve_case_chip(editor).width() as u16 + 2;
         let preserve_case = Rect::new(
-            replace_all.x.saturating_sub(preserve_width),
+            replace_all.x.saturating_sub(preserve_width + 1),
             y + REPLACE_ROW,
             preserve_width,
             1,
@@ -266,7 +276,7 @@ impl Widget for SearchViewWidget<'_> {
             };
         buf.set_stringn(
             area.x + 1,
-            area.y + HEAD - 1,
+            area.y + STATUS_ROW,
             &status,
             area.width.saturating_sub(2) as usize,
             status_style,
@@ -365,7 +375,8 @@ impl Widget for SearchViewWidget<'_> {
 }
 
 /// A field: its text (scrolled to the cursor, shown selected when it is),
-/// or `placeholder` when it's empty and doesn't have the keys.
+/// or `placeholder` when it's empty (with the keys too, the cursor at its
+/// start, so a field always says what it's for).
 pub(super) fn draw_field(
     buf: &mut Buffer,
     rect: Rect,
@@ -381,7 +392,7 @@ pub(super) fn draw_field(
     };
     buf.set_style(rect, style);
     let width = rect.width.saturating_sub(2);
-    if field.text().is_empty() && !focused {
+    if field.text().is_empty() {
         buf.set_stringn(
             rect.x + 1,
             rect.y,
