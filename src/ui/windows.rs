@@ -219,7 +219,13 @@ pub fn draw_text(
         engine.highlight(document, &editor.languages, &editor.syntax_trees, rows)
     });
 
+    let snippet_stops = if active {
+        editor.snippet_placeholders()
+    } else {
+        Vec::new()
+    };
     let view = EditorView::new(document, &options, theme)
+        .snippet(&snippet_stops, editor.snippet_selected().filter(|_| active))
         .cursor(window_cursor)
         .active(active)
         .covered(covered)

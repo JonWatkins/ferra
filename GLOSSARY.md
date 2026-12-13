@@ -109,3 +109,7 @@ _Avoid_: workspace edit (the protocol's form)
 **Action list**:
 The code actions a server offered for one place, numbered and kept by whoever asked (the screen's picker, or the agent) to make one from while the text is unchanged.
 _Avoid_: stash
+
+**Snippet session**:
+Filling in a snippet completion just taken: its tab stops, tracked through edits, that `Tab` and `Shift+Tab` move between until it ends (at `$0`, `Esc`, or the cursor leaving it).
+_Avoid_: snippet mode, placeholder mode

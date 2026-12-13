@@ -480,6 +480,6 @@
 "<Right>" = "move_right"
 "<Home>" = "goto_line_start"
 "<End>" = "goto_line_end"
-"<S-Tab>" = "insert_outdent"
+"<S-Tab>" = "insert_shift_tab"
 "<C-d>" = "insert_outdent"
 "<C-t>" = "insert_indent"

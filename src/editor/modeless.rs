@@ -586,12 +586,14 @@ impl Editor {
         });
     }
 
-    /// `Esc`: drops the selection, completion, a hover, search highlights.
+    /// `Esc`: drops the selection, completion, a snippet's tab stops, a
+    /// hover, search highlights.
     pub fn modeless_escape(&mut self) {
         // Several cursors: back to one, first.
         if self.clear_extra_cursors() {
             return;
         }
+        self.end_snippet();
         self.clear_selection();
         if self.completion.is_some() {
             self.cancel_completion();

@@ -303,6 +303,8 @@ fn serve(
                         {"label": "badge()", "insertText": "badge", "kind": 3},
                         {"label": "basket", "insertText": "basket(${1:n})$0",
                          "insertTextFormat": 2},
+                        {"label": "pair", "insertText": "pair(${1:a}, ${2:b}) -> $1$0",
+                         "insertTextFormat": 2},
                         {"label": "fine", "kind": 14,
                          "documentation": {"kind": "markdown", "value": "A **fine** word."}},
                         {"label": "imported", "additionalTextEdits": [import]},
@@ -1341,11 +1343,7 @@ fn ctrl_n_puts_items_in_and_ctrl_e_puts_back_what_was_typed() {
     keys(&mut app, "<C-n><C-n>");
     assert_eq!(text(&app), "badge");
     keys(&mut app, "<C-n>");
-    assert_eq!(
-        text(&app),
-        "basket()",
-        "a snippet, its first stop left to fill"
-    );
+    assert_eq!(text(&app), "basket(n)", "a snippet, with its placeholder");
     keys(&mut app, "<C-e>");
     assert_eq!(text(&app), "ba");
     assert!(menu(&app).is_empty());
@@ -1370,7 +1368,7 @@ fn characters_the_server_completes_after_start_it() {
     app.update();
     assert!(menu(&app).is_empty(), "`;` isn't one of the server's");
     keys(&mut app, "x.");
-    until(&mut app, |a| menu(a).len() == 6);
+    until(&mut app, |a| menu(a).len() == 7);
     keys(&mut app, "fi");
     app.update();
     assert_eq!(menu(&app), ["fine"]);
@@ -1635,10 +1633,100 @@ fn a_snippet_leaves_the_cursor_at_its_first_stop() {
     keys(&mut app, "jio.ca");
     until(&mut app, |a| menu(a) == ["call(arg)"]);
     keys(&mut app, "<C-y>");
-    assert_eq!(text(&app), "// maybe\no.call()");
+    assert_eq!(text(&app), "// maybe\no.call(arg)");
     assert_eq!(common::cursor(&app), (1, 7), "inside the brackets");
     keys(&mut app, "42");
-    assert_eq!(text(&app), "// maybe\no.call(42)");
+    assert_eq!(text(&app), "// maybe\no.call(42)", "typed over");
+    keys(&mut app, "<Tab>");
+    assert_eq!(common::cursor(&app), (1, 10), "`$0`, after it");
+    keys(&mut app, "<Tab>");
+    assert_eq!(
+        text(&app),
+        "// maybe\no.call(42)    ",
+        "a tab once the snippet's done"
+    );
+}
+
+/// Takes the `pair(${1:a}, ${2:b}) -> $1$0` snippet on an empty line.
+fn take_pair(app: &mut App) {
+    keys(app, "pa");
+    until(app, |a| menu(a) == ["pair"]);
+    keys(app, "<Tab>");
+    let row = common::cursor(app).0;
+    assert_eq!(text(app).lines().nth(row), Some("pair(a, b) -> a"));
+}
+
+#[test]
+fn tab_and_shift_tab_move_between_a_snippets_stops() {
+    let (_dir, mut app, _) = with_server("\n", true);
+    ready(&mut app);
+    keys(&mut app, "i");
+    take_pair(&mut app);
+    keys(&mut app, "x");
+    assert_eq!(text(&app), "pair(x, b) -> x", "its mirror follows");
+    keys(&mut app, "<Tab><BS>yz");
+    assert_eq!(text(&app), "pair(x, yz) -> x", "<BS> takes the placeholder");
+    keys(&mut app, "<S-Tab>q");
+    assert_eq!(text(&app), "pair(q, yz) -> q", "back, typed over again");
+    keys(&mut app, "<Tab><Tab>");
+    assert_eq!(common::cursor(&app), (0, 16), "at the end");
+    keys(&mut app, "<Esc>u");
+    assert_eq!(text(&app), "", "one undo step");
+}
+
+#[test]
+fn the_stops_are_drawn_until_its_done() {
+    let (_dir, mut app, _) = with_server("\n", true);
+    ready(&mut app);
+    keys(&mut app, "i");
+    take_pair(&mut app);
+    let stops = app.editor().snippet_placeholders();
+    assert_eq!(stops.len(), 3, "both stops and the mirror: {stops:?}");
+    keys(&mut app, "<Esc>");
+    assert!(
+        app.editor().snippet_placeholders().is_empty(),
+        "normal mode ends it"
+    );
+}
+
+#[test]
+fn dot_puts_in_the_snippet_as_it_was_filled_in() {
+    let (_dir, mut app, _) = with_server("\n\n", true);
+    ready(&mut app);
+    keys(&mut app, "i");
+    take_pair(&mut app);
+    keys(&mut app, "x<Tab>y<Tab>;<Esc>j.");
+    assert_eq!(text(&app), "pair(x, y) -> x;\npair(x, y) -> x;");
+}
+
+#[test]
+fn with_vs_code_keys_a_snippets_placeholders_are_selected() {
+    let app = app_with_config("[editor]\nkeymap = \"vscode\"\n");
+    let (_dir, mut app, _) = with_server_in(app, "\n", true);
+    ready(&mut app);
+    take_pair(&mut app);
+    let selected = |app: &App| app.editor().selection_range();
+    assert!(selected(&app).is_some(), "`a` selected");
+    keys(&mut app, "x<Tab>");
+    assert_eq!(text(&app), "pair(x, b) -> x");
+    keys(&mut app, "<S-Right>");
+    keys(&mut app, "<Tab>");
+    assert_eq!(
+        common::cursor(&app),
+        (0, 15),
+        "Tab still moves on with a selection"
+    );
+    assert_eq!(text(&app), "pair(x, b) -> x");
+    keys(&mut app, "<Tab>");
+    assert_eq!(text(&app), "pair(x, b) -> x    ", "done: a tab");
+    keys(&mut app, "<C-a><BS>");
+    take_pair(&mut app);
+    keys(&mut app, "<Esc><Tab>");
+    assert_eq!(
+        text(&app),
+        "pair(a    , b) -> a",
+        "Esc ended it (the cursor at the selection's end)"
+    );
 }
 
 #[test]

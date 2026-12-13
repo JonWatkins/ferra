@@ -56,7 +56,7 @@ space), an underline on a character.
 | `Ctrl+C` `Ctrl+X` `Ctrl+V` | Copy / cut / paste with the system clipboard (nothing selected: the whole line) |
 | `Ctrl+Z`, `Ctrl+Y` (`Ctrl+Shift+Z`) | Undo / redo |
 | `Ctrl+Backspace` (`⌥Backspace`), `Ctrl+Delete` | Delete a word back / forward |
-| `Tab` `Shift+Tab` | Indent / outdent (the selected lines, with a selection) |
+| `Tab` `Shift+Tab` | Indent / outdent (the selected lines, with a selection); in a snippet, its next / previous place |
 | `Alt+↑` `Alt+↓`, `Shift+Alt+↑` `Shift+Alt+↓` | Move the line (or selected lines) / copy it up or down |
 | `Ctrl+Shift+K`, `Ctrl+Enter`, `Ctrl+Shift+Enter`, `Ctrl+/` | Delete the line / a new line below / above / comment in or out |
 | `Ctrl+N`, `Ctrl+S`, `Ctrl+P` (`Ctrl+O`), `Ctrl+W`, `Ctrl+Tab` `Ctrl+Shift+Tab` (`Ctrl+PageDown` `Ctrl+PageUp`), `Ctrl+Q` | A new file (saving asks its name; `Tab` completes folders and files in the box) / save / open a file / close the tab / the window's next and previous tab / quit |
@@ -102,7 +102,7 @@ iTerm2, set Profiles → Keys → Left Option key to "Esc+" for the `Alt` keys.
 | Normal  | `R` | Replace mode: type over the text (`<BS>` puts it back; `3Rab<Esc>` types it three times) |
 | Normal  | `>` `<` + motion, `>>` `<<` | Indent / outdent lines (`>ip`, `3>>`; visual `>` `<`) |
 | Normal  | `<S-Tab>` | Outdent the line, like `<<` (`3<S-Tab>`) |
-| Insert  | `<S-Tab>` `<C-d>`, `<C-t>` | Outdent / indent the line by one level as you type, the cursor staying on its text (`<Tab>` puts in a level at the cursor) |
+| Insert  | `<S-Tab>` `<C-d>`, `<C-t>` | Outdent / indent the line by one level as you type, the cursor staying on its text (`<Tab>` puts in a level at the cursor); in a snippet, `<Tab>` `<S-Tab>` go to its next / previous place |
 | Normal  | `=` + motion, `==` | Re-indent lines by the language's rules (`gg=G` for the whole file; visual `=`) |
 | Normal  | `gu` `gU` `g~` + motion, `guu`... | Lowercase / uppercase / toggle case (visual `u` `U` `~`) |
 | Normal  | `gcc`, `gc` + motion (`gcap`, `gcj`), visual `gc` | Toggle comments on those lines, using the file's language |
@@ -1294,6 +1294,19 @@ such as rust-analyzer adding `use std::collections::HashMap;`. Set
 `auto-complete = false` under `[editor]` to have it only on `<C-Space>`
 or `<C-x><C-o>`. `<C-n>` without the menu up still completes words from
 the buffers, as in Vim.
+
+Some items are **snippets** with places to fill in, such as a call's
+arguments (`area(width, height)`). Taking one puts the cursor on the
+first: with VS Code's keys its placeholder is selected, and with Vim's
+you're in insert mode at its start with it drawn as selected. Either way,
+typing replaces it, and so does `<BS>`/`Backspace`. `<Tab>` goes on to the
+next place and `<S-Tab>`/`Shift+Tab` back. A place that comes up twice
+(`$1 == $1`) changes in both as you type. The last `<Tab>` leaves the
+cursor at the snippet's end (or where the server wants it), and then
+`<Tab>` indents again. Moving out of the snippet, `<Esc>` or leaving insert
+mode ends it too. While it lasts, its places are drawn with
+`ui.snippet.placeholder`. `.` puts the snippet back as you filled it in.
+`snippet_next` and `snippet_prev` are the same moves as commands, to bind.
 
 Typing a call (`area(`) shows its signature above the line, with the
 argument you're on picked out and its documentation below; it follows

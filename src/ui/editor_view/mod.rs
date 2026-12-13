@@ -193,6 +193,11 @@ pub struct EditorView<'a> {
     caret: bool,
     /// The other uses of the symbol under the cursor (a language server's).
     references: &'a [(crate::core::Position, crate::core::Position)],
+    /// A snippet's tab stops' text.
+    snippet_stops: &'a [(crate::core::Position, crate::core::Position)],
+    /// A snippet's placeholder that typing replaces (Vim's keys), drawn as
+    /// selected.
+    snippet_selected: Option<(crate::core::Position, crate::core::Position)>,
     syntax: Option<&'a Highlights>,
     /// A language server's diagnostics for the document, in order.
     diagnostics: &'a [crate::editor::diagnostics::Diagnostic],
@@ -236,6 +241,8 @@ impl<'a> EditorView<'a> {
             conflicts: &[],
             caret: false,
             references: &[],
+            snippet_stops: &[],
+            snippet_selected: None,
             syntax: None,
             diagnostics: &[],
             cursor: None,
@@ -477,6 +484,18 @@ impl<'a> EditorView<'a> {
         ranges: &'a [(crate::core::Position, crate::core::Position)],
     ) -> Self {
         self.references = ranges;
+        self
+    }
+
+    /// Highlights a snippet's tab stops, and the placeholder typing
+    /// replaces (as a selection).
+    pub fn snippet(
+        mut self,
+        stops: &'a [(crate::core::Position, crate::core::Position)],
+        selected: Option<(crate::core::Position, crate::core::Position)>,
+    ) -> Self {
+        self.snippet_stops = stops;
+        self.snippet_selected = selected;
         self
     }
 
@@ -1084,6 +1103,14 @@ impl EditorView<'_> {
                 highlight(from, to, self.theme.get(&h.style));
             }
         }
+        let placeholder = self.theme.get("ui.snippet.placeholder");
+        for &(start, end) in self.snippet_stops {
+            if let Some((from, to)) =
+                selection::selected_cols(Range::Chars { start, end }, row, line_len)
+            {
+                highlight(from, to, placeholder);
+            }
+        }
         let reference = self.theme.get("ui.highlight.reference");
         for (start, end) in self.references {
             if start.row <= row && row <= end.row {
@@ -1162,6 +1189,12 @@ impl EditorView<'_> {
             }
         } else if let Some(range) = self.selection
             && let Some((from, to)) = selection::selected_cols(range, row, line_len)
+        {
+            highlight(from, to, self.theme.get("ui.selection"));
+        }
+        if let Some((start, end)) = self.snippet_selected
+            && let Some((from, to)) =
+                selection::selected_cols(Range::Chars { start, end }, row, line_len)
         {
             highlight(from, to, self.theme.get("ui.selection"));
         }
@@ -1628,6 +1661,29 @@ mod tests {
             .map(|x| if buf[(x, 0)].bg == bg { '^' } else { ' ' })
             .collect();
         assert_eq!(marked.trim_end(), "         ^^^^^   ^^^^^");
+    }
+
+    #[test]
+    fn a_snippets_stops_are_marked_and_its_placeholder_selected() {
+        let doc = Document::with_text("pair(a, b)");
+        let stops = [(TextPos::new(0, 8), TextPos::new(0, 9))];
+        let selected = Some((TextPos::new(0, 5), TextPos::new(0, 6)));
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buf = Buffer::empty(area);
+        let options = options(LineNumbers::Absolute);
+        EditorView::new(&doc, &options, &theme())
+            .snippet(&stops, selected)
+            .render(area, &mut buf, &mut ViewState::default());
+        let stop = theme().get("ui.snippet.placeholder").bg.unwrap();
+        let selection = theme().get("ui.selection").bg.unwrap();
+        let marked: String = (0..20)
+            .map(|x| match buf[(x, 0)].bg {
+                bg if bg == stop => '^',
+                bg if bg == selection => 's',
+                _ => ' ',
+            })
+            .collect();
+        assert_eq!(marked.trim_end(), "          s  ^");
     }
 
     #[test]

@@ -387,6 +387,8 @@ language-server = { command = "yaml-language-server", args = ["--stdio"] }
 "ui.search.current" = { fg = "#16181d", bg = "#ff9e64", modifiers = ["bold"] }
 # The other uses of the symbol under the cursor (a language server's).
 "ui.highlight.reference" = { bg = "#2c3242" }
+# A snippet's tab stops while it's being filled in (Tab moves on).
+"ui.snippet.placeholder" = { bg = "#2c3242", modifiers = ["underlined"] }
 
 # Syntax highlighting. Scopes fall back to their parent, so "function.method"
 # uses "function" unless it's set itself.

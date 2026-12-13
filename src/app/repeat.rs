@@ -60,7 +60,9 @@
 //! out, the text as in a paste, `<Left>` for each character the cursor ends
 //! before its end, then `<PasteEnd>`. A step straight after another
 //! (`<C-n><C-n>`, `<C-y>`) replaces its block, keeping what the first took
-//! out. On replay the app collects the block like a paste and hands it to
+//! out. A snippet's session goes the same way: each key in it notes the
+//! snippet as it is (`Completed::continues`), replacing the block that took
+//! the item and every key since. On replay the app collects the block like a paste and hands it to
 //! `Editor::put_completed` (`completed_from_keys`), so key bindings,
 //! auto-pairs and auto-indent don't touch it.
 //!
@@ -114,6 +116,7 @@ pub fn completed_from_keys(keys: &[KeyPress]) -> Completed {
         removed,
         text,
         cursor,
+        continues: false,
     }
 }
 
@@ -278,7 +281,9 @@ impl ChangeRecorder {
     pub fn note_completed(&mut self, completed: Completed) {
         let start = self.binding_start.min(self.keys.len());
         let (start, removed) = match self.completion {
-            Some(block) if block.end == start => (block.start, block.removed),
+            Some(block) if block.end == start || completed.continues => {
+                (block.start, block.removed)
+            }
             _ => (start, completed.removed),
         };
         self.keys.truncate(start);
@@ -531,6 +536,7 @@ mod tests {
             removed,
             text: text.into(),
             cursor,
+            continues: false,
         }
     }
 
