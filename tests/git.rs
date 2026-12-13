@@ -124,7 +124,7 @@ fn sidebar_text(app: &mut ferra::App) -> String {
     render(app, 70, 16)
         .rows
         .iter()
-        .map(|r| r.chars().take(31).collect::<String>())
+        .map(|r| r.chars().take(37).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -140,8 +140,8 @@ fn source_control_lists_stages_commits_and_discards() {
     keys(&mut app, &format!(":e {}<CR>", path.display()));
     keys(&mut app, "ccONE<Esc>:w<CR>:git_view<CR>");
     let shown = sidebar_text(&mut app);
-    // The views' tabs (the Outline's shortened to fit).
-    assert!(shown.contains("F   S   Git   O"), "{shown}");
+    // The views' tabs (all four fit at the sidebar's width).
+    assert!(shown.contains("Files   Search   Git   Outline"), "{shown}");
     assert!(shown.contains("SOURCE CONTROL"), "{shown}");
     assert!(shown.contains("CHANGES (2)"), "{shown}");
     assert!(shown.contains("M code.txt"), "{shown}");
