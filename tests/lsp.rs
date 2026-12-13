@@ -6,7 +6,7 @@
 mod common;
 
 use std::fs;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -62,14 +62,25 @@ impl Spawner for FakeServer {
     fn spawn(&self, _: &ServerConfig, root: &Path) -> io::Result<Streams> {
         let (client_reads, server_writes) = io::pipe()?;
         let (server_reads, client_writes) = io::pipe()?;
+        let (stderr_reads, stderr_writes) = io::pipe()?;
         let seen = Arc::clone(&self.seen);
         seen.lock().unwrap().starts += 1;
         let utf8 = self.utf8;
         let dir = root.to_path_buf();
-        std::thread::spawn(move || serve(server_reads, server_writes, utf8, &seen, &dir));
+        std::thread::spawn(move || {
+            serve(
+                server_reads,
+                server_writes,
+                stderr_writes,
+                utf8,
+                &seen,
+                &dir,
+            )
+        });
         Ok(Streams {
             reader: Box::new(BufReader::new(client_reads)),
             writer: Box::new(client_writes),
+            stderr: Some(Box::new(stderr_reads)),
             child: None,
         })
     }
@@ -78,6 +89,7 @@ impl Spawner for FakeServer {
 fn serve(
     input: io::PipeReader,
     mut output: io::PipeWriter,
+    mut stderr: io::PipeWriter,
     utf8: bool,
     seen: &Mutex<Seen>,
     root: &Path,
@@ -227,8 +239,14 @@ fn serve(
             }
             "textDocument/hover" => {
                 let word = word_at(&seen.lock().unwrap().text, &params["position"]);
-                // Asked about "die", it stops before answering.
+                // Asked about "die", it stops before answering, saying why
+                // on stderr (a project with `quiet` in it says nothing).
                 if word == "die" {
+                    if !root.join("quiet").exists() {
+                        writeln!(stderr, "starting up\nerror: the fake server gave up\n").unwrap();
+                        writeln!(stderr, "note: run with `RUST_BACKTRACE=1` for a backtrace")
+                            .unwrap();
+                    }
                     return;
                 }
                 let result = (word == "bad").then(|| {
@@ -2320,13 +2338,45 @@ fn a_server_that_stops_by_itself_is_started_again() {
     // Asked about `die`, the fake server exits.
     keys(&mut app, "wK");
     until(&mut app, |_| seen.lock().unwrap().starts == 2);
+    // Why, from its stderr (its last line, not Rust's backtrace hint).
     assert_eq!(
         app.editor().message().unwrap().text,
-        "rust-analyzer stopped: starting it again"
+        "rust-analyzer stopped: error: the fake server gave up (starting it again)"
+    );
+    // All it wrote is in the Output tab.
+    let output: Vec<&str> = app
+        .editor()
+        .panel()
+        .output
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect();
+    assert!(
+        output.contains(&"rust-analyzer (stderr): starting up"),
+        "{output:?}"
+    );
+    assert!(
+        output
+            .contains(&"rust-analyzer (stderr): note: run with `RUST_BACKTRACE=1` for a backtrace"),
+        "{output:?}"
     );
     // With the file open in it, and its diagnostics back.
     until(&mut app, |a| !a.editor().diagnostics(doc(a)).is_empty());
     assert!(!app.editor().diagnostics(doc(&app)).is_empty());
+}
+
+#[test]
+fn a_server_that_says_nothing_stops_without_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("quiet"), "").unwrap();
+    let (_dir, mut app, seen) = with_server_at(dir, app(), "fn die() {}\n", true);
+    ready(&mut app);
+    keys(&mut app, "wK");
+    until(&mut app, |_| seen.lock().unwrap().starts == 2);
+    assert_eq!(
+        app.editor().message().unwrap().text,
+        "rust-analyzer stopped: starting it again"
+    );
 }
 
 #[test]
@@ -2352,7 +2402,8 @@ fn a_server_that_keeps_stopping_is_left_stopped() {
     assert_eq!(seen.lock().unwrap().starts, 5);
     assert_eq!(
         app.editor().message().unwrap().text,
-        "rust-analyzer stopped 5 times in 3 minutes: :lsp-restart starts it again"
+        "rust-analyzer stopped 5 times in 3 minutes: error: the fake server gave up \
+         (:lsp-restart starts it again)"
     );
     keys(&mut app, ":lsp<CR>");
     assert!(
@@ -2360,7 +2411,7 @@ fn a_server_that_keeps_stopping_is_left_stopped() {
             .message()
             .unwrap()
             .text
-            .contains("stopped: it exited 5 times in 3 minutes"),
+            .contains("stopped: it exited 5 times in 3 minutes: error: the fake server gave up"),
         "{}",
         app.editor().message().unwrap().text
     );

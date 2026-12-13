@@ -548,6 +548,24 @@ impl Lsp {
             self.parts.retain(|(r, _)| *r != request);
             editor.lsp_answered(&request, Err(NoAnswer::Stopped(name.clone())));
         }
+        let stderr = client
+            .stderr
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        // What it wrote: in the Output tab and (debug builds) the log.
+        if !stderr.is_empty() {
+            let text: String = stderr
+                .iter()
+                .map(|l| format!("{name} (stderr): {l}\n"))
+                .collect();
+            editor.note_output(&text, false);
+            crate::log::debug(
+                "WARN",
+                &format!("{name} stopped; its stderr:\n{}", text.trim_end()),
+            );
+        }
+        let why = client::last_words(&stderr).map(str::to_string);
         if client.refused {
             return;
         }
@@ -562,12 +580,25 @@ impl Lsp {
             // Dropping it ends the process; the sync starts another.
             self.clients.remove(index);
             self.hints_asked = None;
-            editor.set_message(Message::info(format!("{name} stopped: starting it again")));
+            let text = match &why {
+                Some(why) => format!("{name} stopped: {why} (starting it again)"),
+                None => format!("{name} stopped: starting it again"),
+            };
+            editor.set_message(Message::info(text));
         } else {
-            client.state = State::Stopped(format!("it exited {STOPS} times in 3 minutes"));
-            editor.set_message(Message::error(format!(
-                "{name} stopped {STOPS} times in 3 minutes: :lsp-restart starts it again"
-            )));
+            let times = format!("it exited {STOPS} times in 3 minutes");
+            client.state = State::Stopped(match &why {
+                Some(why) => format!("{times}: {why}"),
+                None => times,
+            });
+            editor.set_message(Message::error(match &why {
+                Some(why) => format!(
+                    "{name} stopped {STOPS} times in 3 minutes: {why} (:lsp-restart starts it again)"
+                ),
+                None => format!(
+                    "{name} stopped {STOPS} times in 3 minutes: :lsp-restart starts it again"
+                ),
+            }));
         }
     }
 
