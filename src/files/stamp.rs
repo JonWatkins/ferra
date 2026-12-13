@@ -14,6 +14,13 @@
 //!   file's contents with it. Once the window has passed, any later change
 //!   has later times, so the next [`recheck`] that finds the file unchanged
 //!   hands back a stamp without the hash, and checking is a `stat` again.
+//! - The change time also moves when only the metadata changes (a `chmod`,
+//!   `chown` or `xattr`). So a stamp taken of bytes just read or written
+//!   ([`stamp_holding`]) keeps a hash of them for good, and when the change
+//!   time is the only difference, [`recheck`] reads the file and compares:
+//!   the same bytes are a change to its metadata, not its contents, and
+//!   count as the same. A change that kept the modified time and size
+//!   (`touch -r` after an edit) still shows, in the hash.
 
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{self, Metadata};
@@ -32,6 +39,9 @@ pub struct FileStamp {
     /// A hash of the contents, kept while the times are too recent to
     /// trust.
     contents: Option<u64>,
+    /// A hash of the bytes last read or written, for telling a change to
+    /// the metadata alone from one to the contents.
+    held: Option<u64>,
 }
 
 /// The parts of a file's metadata a change shows in.
@@ -81,7 +91,13 @@ pub fn stamp(path: &Path) -> Option<FileStamp> {
 /// read or written then shows as a different hash.
 pub(super) fn stamp_holding(path: &Path, bytes: &[u8]) -> Option<FileStamp> {
     let meta = meta(&fs::metadata(path).ok()?);
-    Some(with_contents(meta, || Some(bytes.to_vec())))
+    let held = hash_of(bytes);
+    let contents = is_racy(&meta).then_some(held);
+    Some(FileStamp {
+        meta,
+        contents,
+        held: Some(held),
+    })
 }
 
 /// Compares the file at `path` with `known`, a stamp taken of it earlier.
@@ -91,6 +107,26 @@ pub fn recheck(path: &Path, known: &FileStamp) -> Recheck {
     };
     let now = meta(&metadata);
     if now != known.meta {
+        if let Some(held) = known.held
+            && only_change_time_moved(&known.meta, &now)
+        {
+            let Ok(bytes) = fs::read(path) else {
+                return Recheck::Changed(None);
+            };
+            let hash = hash_of(&bytes);
+            if hash == held {
+                return Recheck::Same(FileStamp {
+                    meta: now,
+                    contents: is_racy(&now).then_some(hash),
+                    held: Some(held),
+                });
+            }
+            return Recheck::Changed(Some(FileStamp {
+                meta: now,
+                contents: Some(hash),
+                held: None,
+            }));
+        }
         return Recheck::Changed(Some(with_contents(now, || fs::read(path).ok())));
     }
     let Some(hash) = known.contents else {
@@ -102,12 +138,14 @@ pub fn recheck(path: &Path, known: &FileStamp) -> Recheck {
     let stamp = FileStamp {
         meta: now,
         contents: is_racy(&now).then(|| hash_of(&bytes)),
+        held: known.held,
     };
     if hash_of(&bytes) == hash {
         Recheck::Same(stamp)
     } else {
         Recheck::Changed(Some(FileStamp {
             contents: Some(hash_of(&bytes)),
+            held: None,
             ..stamp
         }))
     }
@@ -121,7 +159,25 @@ fn with_contents(meta: Meta, read: impl FnOnce() -> Option<Vec<u8>>) -> FileStam
     } else {
         None
     };
-    FileStamp { meta, contents }
+    FileStamp {
+        meta,
+        contents,
+        held: None,
+    }
+}
+
+/// Whether `now` differs from `then` only in the inode's change time: its
+/// metadata changed (or it was written and its modified time put back).
+fn only_change_time_moved(then: &Meta, now: &Meta) -> bool {
+    #[cfg(unix)]
+    {
+        then.modified == now.modified && then.len == now.len && then.identity == now.identity
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (then, now);
+        false
+    }
 }
 
 fn meta(metadata: &Metadata) -> Meta {
@@ -228,6 +284,72 @@ mod tests {
         write_at(&path, "one\n", old);
         let mut known = stamp(&path).unwrap();
         known.contents = None; // as if stamped long ago
+        std::thread::sleep(Duration::from_millis(20));
+        write_at(&path, "two\n", old);
+        assert!(matches!(recheck(&path, &known), Recheck::Changed(Some(_))));
+    }
+
+    /// Sets the file's permissions, after a pause so the change time moves.
+    #[cfg(unix)]
+    fn chmod(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::thread::sleep(Duration::from_millis(20));
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// A stamp of the file as if read long ago: no racy hash.
+    fn read_long_ago(path: &Path) -> FileStamp {
+        let bytes = fs::read(path).unwrap();
+        let mut known = stamp_holding(path, &bytes).unwrap();
+        known.contents = None;
+        known
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_permission_change_alone_is_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        write_at(
+            &path,
+            "one\n",
+            SystemTime::now() - Duration::from_secs(3600),
+        );
+        let known = read_long_ago(&path);
+        chmod(&path, 0o444);
+        let Recheck::Same(fresher) = recheck(&path, &known) else {
+            panic!("a chmod isn't a change");
+        };
+        assert_ne!(fresher.meta, known.meta, "the new change time is kept");
+        assert_eq!(fresher.held, known.held);
+        assert_eq!(recheck(&path, &fresher), Recheck::Same(fresher));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_permission_change_without_a_hash_is_still_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        write_at(
+            &path,
+            "one\n",
+            SystemTime::now() - Duration::from_secs(3600),
+        );
+        let mut known = stamp(&path).unwrap();
+        assert_eq!(known.held, None, "only bytes read or written are held");
+        known.contents = None;
+        chmod(&path, 0o444);
+        assert!(matches!(recheck(&path, &known), Recheck::Changed(Some(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_same_size_edit_with_its_modified_time_put_back_is_still_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        write_at(&path, "one\n", old);
+        let known = read_long_ago(&path);
         std::thread::sleep(Duration::from_millis(20));
         write_at(&path, "two\n", old);
         assert!(matches!(recheck(&path, &known), Recheck::Changed(Some(_))));

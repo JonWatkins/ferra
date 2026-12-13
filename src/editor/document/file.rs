@@ -192,18 +192,6 @@ impl Document {
         self.disk_acknowledged = self.path.as_deref().map(files::stamp);
     }
 
-    /// Takes its file's current state as the one it was read from: for a
-    /// file whose metadata changed (its permissions fixed) but whose
-    /// contents are known to be the same. Neither [`Document::disk_state`]
-    /// nor a save counts that as a change then.
-    pub(in crate::editor) fn adopt_disk_state(&mut self) {
-        if let Some(path) = &self.path {
-            self.disk_stamp = files::stamp(path);
-            self.disk_acknowledged = None;
-            self.file_read_only = files::is_read_only(path);
-        }
-    }
-
     /// Brings in the file's current contents as one undoable change, so
     /// `u` gets the old text back. Only the changed part of the text is
     /// replaced, so the cursor and marks outside it stay put. Returns
