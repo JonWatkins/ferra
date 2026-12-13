@@ -306,3 +306,47 @@ fn tabs_are_dragged_along_and_to_other_windows() {
     assert!(right.contains("b.txt"), "{right}");
     assert_eq!(text(&app), "b.txt");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_file_you_may_not_write_shows_ro_on_its_tab_and_in_the_status_bar() {
+    use std::os::unix::fs::PermissionsExt;
+    // Root may write anything, as in Neovim.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let (_dir, paths) = files(&["a.txt", "ro.txt"]);
+    let mode = |m| fs::set_permissions(&paths[1], fs::Permissions::from_mode(m)).unwrap();
+    mode(0o444);
+    let mut app = app_as_shipped();
+    for path in &paths {
+        app.open(path);
+    }
+    assert!(bar(&mut app).contains("ro.txt [RO] ×"), "{}", bar(&mut app));
+    let rows = render(&mut app, W, H).rows;
+    let status = rows.iter().find(|r| r.contains("Ln 1, Col 1")).unwrap();
+    assert!(status.contains("ro.txt [RO]"), "{status}");
+    assert!(
+        rows[H as usize - 1].contains("ro.txt\" [readonly] 1L"),
+        "{rows:#?}"
+    );
+
+    // Its × is still where a click closes it.
+    let (x, y) = tab(&mut app, "ro.txt");
+    click(
+        &mut app,
+        MouseButton::Left,
+        x + "ro.txt [RO] ".len() as u16,
+        y,
+    );
+    assert!(!bar(&mut app).contains("ro.txt"), "{}", bar(&mut app));
+
+    // Permissions changed while it's open.
+    app.open(&paths[1]);
+    mode(0o644);
+    run(&mut app, "checktime");
+    assert!(!bar(&mut app).contains("[RO]"), "{}", bar(&mut app));
+    mode(0o444);
+    run(&mut app, "checktime");
+    assert!(bar(&mut app).contains("ro.txt [RO] ×"), "{}", bar(&mut app));
+}

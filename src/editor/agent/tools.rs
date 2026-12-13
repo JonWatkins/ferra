@@ -91,6 +91,9 @@ const TERMINAL_LINES: usize = 200;
 const LOG_LINES: usize = 50;
 /// The most lines of diff `buffer_changes` gives for a file.
 const DIFF_LINES: usize = 1000;
+/// `editor_state`'s note on a current file the user may not write.
+const READ_ONLY_NOTE: &str =
+    ", read-only: its permissions don't let it be saved, so edits to it would stay unsaved";
 
 impl Editor {
     /// A short note of what's open, for a prompt (`agent-context`): the
@@ -155,19 +158,26 @@ impl Editor {
         Some((first, last, text))
     }
 
-    /// The `editor_state` tool: what's open and where.
+    /// The `editor_state` tool: what's open and where. A file the user
+    /// may not write says so, so the agent knows before editing it that
+    /// its edits wouldn't save.
     pub fn agent_editor_state(&self) -> String {
         let mut lines = Vec::new();
         match self.document.path() {
             Some(path) => {
                 let cursor = self.document.cursor();
                 lines.push(format!(
-                    "Current file: {} (cursor at line {}, column {}{})",
+                    "Current file: {} (cursor at line {}, column {}{}{})",
                     shown(path),
                     cursor.row + 1,
                     cursor.col + 1,
                     if self.document.is_modified() {
                         ", unsaved changes"
+                    } else {
+                        ""
+                    },
+                    if self.document.file_is_read_only() {
+                        READ_ONLY_NOTE
                     } else {
                         ""
                     }
@@ -201,7 +211,12 @@ impl Editor {
                 } else {
                     ""
                 };
-                Some(format!("- {}{note}", shown(path)))
+                let read_only = if d.file_is_read_only() {
+                    " (read-only)"
+                } else {
+                    ""
+                };
+                Some(format!("- {}{note}{read_only}", shown(path)))
             })
             .collect();
         let splits = self.windows().layout().windows();

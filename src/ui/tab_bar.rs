@@ -1,7 +1,8 @@
 //! The tab bar (`tab-bar`): along the top of each window, a tab for each
 //! buffer opened in it, as VS Code's editor groups. The one it shows is
 //! highlighted (marked `▎` in the active window); `●` marks unsaved
-//! changes, `×` closes. With more tabs than fit, it scrolls so the shown
+//! changes, `×` closes, and `[RO]` (a lock with Nerd Font icons) follows
+//! the name of a file you may not write. With more tabs than fit, it scrolls so the shown
 //! one shows.
 //!
 //! ```text
@@ -23,6 +24,8 @@ struct Tab {
     id: DocumentId,
     icon: Option<(String, ratatui::style::Color)>,
     label: String,
+    /// `[RO]` or the lock icon, for a file you may not write.
+    read_only: Option<&'static str>,
     modified: bool,
     /// The one the window shows.
     active: bool,
@@ -31,11 +34,12 @@ struct Tab {
 }
 
 impl Tab {
-    /// `▎` (or a space), the icon and a space, the label, ` ●`/` ×`, a
-    /// space and the `│` after it.
+    /// `▎` (or a space), the icon and a space, the label, any ` [RO]`,
+    /// ` ●`/` ×`, a space and the `│` after it.
     fn width(&self) -> u16 {
         let icon = self.icon.as_ref().map_or(0, |(g, _)| g.width() + 1);
-        (1 + 1 + icon + self.label.width() + 2 + 1 + 1) as u16
+        let read_only = self.read_only.map_or(0, |mark| mark.width() + 1);
+        (1 + 1 + icon + self.label.width() + read_only + 2 + 1 + 1) as u16
     }
 }
 
@@ -77,12 +81,18 @@ fn tabs(editor: &Editor, window: WindowId) -> Vec<Tab> {
             } else {
                 name
             };
-            let icon = (editor.options.icons == Icons::Nerd)
-                .then(|| super::icons::for_file(Path::new(&buffer.name), &editor.languages));
+            let nerd = editor.options.icons == Icons::Nerd;
+            let icon =
+                nerd.then(|| super::icons::for_file(Path::new(&buffer.name), &editor.languages));
+            // Codicon `lock`.
+            let read_only = buffer
+                .read_only
+                .then_some(if nerd { "\u{ea75}" } else { "[RO]" });
             Tab {
                 id: buffer.id,
                 icon,
                 label,
+                read_only,
                 modified: buffer.modified,
                 active: Some(buffer.id) == shown && shown_active,
                 focused,
@@ -173,6 +183,10 @@ impl Widget for TabBar<'_> {
             }
             buf.set_string(at, area.y, &tab.label, style);
             at += tab.label.width() as u16 + 1;
+            if let Some(mark) = tab.read_only {
+                buf.set_string(at, area.y, mark, style.patch(theme.get("ui.tabbar.close")));
+                at += mark.width() as u16 + 1;
+            }
             let (mark, mark_style) = if tab.modified {
                 ("●", style.patch(theme.get("ui.tabbar.modified")))
             } else {

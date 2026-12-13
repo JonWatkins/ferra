@@ -271,7 +271,8 @@ pub enum StatusElement {
     FileName,
     /// Just the file's name, without its directory.
     FileBaseName,
-    /// `[+]` when there are unsaved changes.
+    /// `[+]` when there are unsaved changes, and `[RO]` when the file is
+    /// one you may not write.
     Modified,
     /// `line:column`.
     Position,

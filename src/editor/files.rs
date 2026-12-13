@@ -368,13 +368,15 @@ fn check_document(
     Some(report)
 }
 
-/// `"src/main.rs" 12L, 340B`, plus `[New]`, `[CRLF]` or `[noeol]` when relevant.
+/// `"src/main.rs" 12L, 340B`, plus `[New]`, `[readonly]`, `[CRLF]` or
+/// `[noeol]` when relevant.
 fn describe_open(info: &OpenInfo) -> String {
     let path = info.path.display();
     if info.new_file {
         return format!("\"{path}\" [New]");
     }
-    let mut text = format!("\"{path}\" {}L, {}B", info.lines, info.bytes);
+    let read_only = if info.read_only { " [readonly]" } else { "" };
+    let mut text = format!("\"{path}\"{read_only} {}L, {}B", info.lines, info.bytes);
     if !info.format.encoding.is_plain_utf8() {
         text.push_str(&format!(" [{}]", info.format.encoding.name()));
     }
@@ -408,6 +410,7 @@ mod tests {
         OpenInfo {
             path: PathBuf::from("a.txt"),
             new_file,
+            read_only: false,
             lines: 2,
             bytes,
             format,
@@ -419,6 +422,11 @@ mod tests {
         let lf = TextFormat::default();
         assert_eq!(describe_open(&open_info(false, lf, 8)), "\"a.txt\" 2L, 8B");
         assert_eq!(describe_open(&open_info(true, lf, 0)), "\"a.txt\" [New]");
+        let read_only = OpenInfo {
+            read_only: true,
+            ..open_info(false, lf, 8)
+        };
+        assert_eq!(describe_open(&read_only), "\"a.txt\" [readonly] 2L, 8B");
 
         let crlf_noeol = TextFormat {
             line_ending: LineEnding::Crlf,

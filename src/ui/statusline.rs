@@ -107,7 +107,7 @@ impl Widget for StatusLine<'_> {
     }
 }
 
-/// ` name [+]` on the left and `row:col` on the right, dimmed.
+/// ` name [+] [RO]` on the left and `row:col` on the right, dimmed.
 fn render_inactive(
     document: &Document,
     cursor: Position,
@@ -118,10 +118,18 @@ fn render_inactive(
     let style = theme.get("ui.statusline.inactive");
     buf.set_style(area, style);
     let right = Line::from(format!(" {}:{} ", cursor.row + 1, cursor.col + 1)).right_aligned();
-    let modified = if document.is_modified() { " [+]" } else { "" };
-    let budget = (area.width as usize).saturating_sub(right.width() + modified.width() + 2);
+    let flags = format!(
+        "{}{}",
+        if document.is_modified() { " [+]" } else { "" },
+        if document.file_is_read_only() {
+            " [RO]"
+        } else {
+            ""
+        }
+    );
+    let budget = (area.width as usize).saturating_sub(right.width() + flags.width() + 2);
     let name = truncate_start(&document.name(), budget);
-    Line::from(format!(" {name}{modified} ")).render(area, buf);
+    Line::from(format!(" {name}{flags} ")).render(area, buf);
     right.render(area, buf);
 }
 
@@ -305,8 +313,14 @@ impl Active<'_> {
                 Span::raw(format!(" {base} "))
             }
             StatusElement::Modified => {
-                let text = if document.is_modified() { "[+] " } else { "" };
-                styled(text.to_string(), "ui.statusline.modified")
+                let mut text = String::new();
+                if document.is_modified() {
+                    text.push_str("[+] ");
+                }
+                if document.file_is_read_only() {
+                    text.push_str("[RO] ");
+                }
+                styled(text, "ui.statusline.modified")
             }
             StatusElement::Position => {
                 Span::raw(format!(" {}:{} ", cursor.row + 1, cursor.col + 1))
@@ -460,11 +474,15 @@ impl Active<'_> {
                 None => " Plain Text ".to_string(),
             },
             StatusElement::Modified => {
+                let mut text = String::new();
                 if document.is_modified() {
-                    "● ".to_string()
-                } else {
-                    String::new()
+                    text.push_str("● ");
                 }
+                if document.file_is_read_only() {
+                    // Codicon `lock`.
+                    text.push_str(self.icon("[RO] ", "\u{ea75} "));
+                }
+                text
             }
             StatusElement::Diagnostics => {
                 use crate::editor::diagnostics::Severity;
@@ -580,6 +598,24 @@ mod tests {
         assert!(!render(&editor, "").contains("[+]"));
         editor.document.insert_str("x");
         assert!(render(&editor, "").contains(" [scratch] [+] "));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shows_read_only_marker() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ro.txt");
+        std::fs::write(&path, "one\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let (document, _) = Document::open(&path).unwrap();
+        let mut editor = classic_editor(Editor::with_document(document));
+        assert!(render(&editor, "").contains("/ro.txt [RO] "));
+        editor.document.insert_str("x");
+        assert!(render(&editor, "").contains("/ro.txt [+] [RO] "));
     }
 
     #[test]
