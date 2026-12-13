@@ -394,3 +394,90 @@ fn the_agents_check_leaves_the_active_buffer_while_the_user_is_mid_command() {
     assert_eq!(text(&app), "d\none\ntwo\nthree");
     assert!(!message(&app).contains("reloaded"), "{}", message(&app));
 }
+
+/// Sets the file's permissions, as `chmod` would.
+#[cfg(unix)]
+fn chmod(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    // A moment later, so the inode's change time moves.
+    std::thread::sleep(Duration::from_millis(20));
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Root may write anything, so a `chmod` doesn't make a file read-only.
+#[cfg(unix)]
+fn is_root() -> bool {
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_permission_change_alone_doesnt_reload_an_unmodified_buffer() {
+    let (_dir, path, mut app) = setup("one\ntwo\n");
+    chmod(&path, 0o444);
+    app.handle_focus_gained();
+    assert!(
+        !message(&app).contains("changed on disk"),
+        "{}",
+        message(&app)
+    );
+    if !is_root() {
+        assert_eq!(
+            message(&app),
+            format!("\"{}\" is now read-only", path.display())
+        );
+    }
+    chmod(&path, 0o644);
+    app.handle_focus_gained();
+    if !is_root() {
+        assert_eq!(
+            message(&app),
+            format!("\"{}\" is writable again", path.display())
+        );
+    }
+    keys(&mut app, "u");
+    assert_eq!(text(&app), "one\ntwo", "no reload to undo");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_permission_change_alone_isnt_a_conflict_with_unsaved_edits() {
+    let (_dir, path, mut app) = setup("mine\n");
+    keys(&mut app, "A!<Esc>");
+    chmod(&path, 0o444);
+    app.handle_focus_gained();
+    chmod(&path, 0o644);
+    app.handle_focus_gained();
+    assert!(
+        !message(&app).contains("changed on disk"),
+        "{}",
+        message(&app)
+    );
+    assert_eq!(text(&app), "mine!", "your changes are kept");
+    keys(&mut app, ":w<CR>");
+    assert!(message(&app).ends_with("written"), "{}", message(&app));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "mine!\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_same_size_edit_that_puts_the_modified_time_back_still_reloads() {
+    let (_dir, path, mut app) = setup("one\n");
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&path, "two\n").unwrap();
+    // As `touch -r` would.
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    app.handle_focus_gained();
+    assert_eq!(text(&app), "two");
+    assert!(
+        message(&app).ends_with("reloaded: changed on disk"),
+        "{}",
+        message(&app)
+    );
+}

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use crate::core::{Position, Range};
 use crate::editor::lsp::{ActionList, LspFeature, LspQuery, LspRequest, Reply};
-use crate::editor::{Document, DocumentId, Editor};
-use crate::files::{FileError, absolute};
+use crate::editor::{DocumentId, Editor};
+use crate::files::absolute;
 
 /// A language server's answer to one of the agent's tool calls: what to
 /// tell it, and the buffers it changed (whose problems are waited for).
@@ -48,35 +48,10 @@ pub struct AgentToolState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::editor) struct FailedSave {
     /// The buffer's edit count then: a different one, and the user has
-    /// edited it since.
+    /// edited it since. (Fixing what made it fail, like the permissions,
+    /// changes only the file's metadata, which isn't taken for a change on
+    /// disk: see `files::recheck`.)
     seq: u64,
-    /// A hash of the file's contents then, if they were still what the
-    /// buffer was read from (it failed for another reason, like
-    /// permissions). Fixing those changes the file's metadata, which a
-    /// save takes for a change on disk; the same contents say it isn't.
-    disk: Option<u64>,
-}
-
-impl AgentToolState {
-    /// Whether `document`'s file still holds what it did when the agent's
-    /// save failed for another reason than a change on disk: a change the
-    /// disk check sees then is only to its metadata (its permissions
-    /// fixed), not a conflict with the agent's unsaved edit.
-    pub(in crate::editor) fn failed_save_unchanged_on_disk(&self, document: &Document) -> bool {
-        self.save_failed
-            .get(&document.id())
-            .and_then(|failed| failed.disk)
-            .is_some_and(|disk| document.path().and_then(disk_hash) == Some(disk))
-    }
-}
-
-/// A hash of `path`'s contents, if it can be read.
-fn disk_hash(path: &Path) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
-    let bytes = std::fs::read(path).ok()?;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    Some(hasher.finish())
 }
 
 /// At most this much of a selection goes with a prompt.
@@ -1361,7 +1336,6 @@ impl Editor {
         let mut failed = Vec::new();
         let mut saved = Vec::new();
         for (id, unsaved) in changed {
-            let earlier = self.agent_tools.save_failed.get(&id).copied();
             let Some(document) = self.document_by_id_mut(id) else {
                 continue;
             };
@@ -1370,30 +1344,13 @@ impl Editor {
                 left.push(name);
             } else {
                 let seq = document.buffer().edit_seq();
-                let mut result = document.save(None, false);
-                // Its earlier save failed and only the file's metadata
-                // has changed since (its permissions fixed): saved. (One
-                // still read-only is refused as that, before this.)
-                if let (Err(FileError::ChangedOnDisk { path }), Some(FailedSave { disk, .. })) =
-                    (&result, earlier)
-                    && disk.is_some()
-                    && disk == disk_hash(path)
-                {
-                    result = document.save(None, true);
-                }
-                match result {
+                match document.save(None, false) {
                     Ok(info) => {
                         self.agent_tools.save_failed.remove(&id);
                         saved.push(info.path);
                     }
                     Err(error) => {
-                        let disk = match &error {
-                            FileError::ChangedOnDisk { .. } => None,
-                            _ => document.path().and_then(disk_hash),
-                        };
-                        self.agent_tools
-                            .save_failed
-                            .insert(id, FailedSave { seq, disk });
+                        self.agent_tools.save_failed.insert(id, FailedSave { seq });
                         failed.push(format!("{name} ({error})"));
                     }
                 }

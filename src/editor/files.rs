@@ -219,7 +219,12 @@ impl Editor {
         let reports = self.check_disk(!self.active_reload_held);
         let problems: Vec<DiskReport> = reports
             .into_iter()
-            .filter(|report| !matches!(report, DiskReport::Reloaded(_)))
+            .filter(|report| {
+                !matches!(
+                    report,
+                    DiskReport::Reloaded(_) | DiskReport::Permissions { .. }
+                )
+            })
             .collect();
         self.show_disk_reports(&problems);
     }
@@ -229,16 +234,14 @@ impl Editor {
     fn check_disk(&mut self, active: bool) -> Vec<DiskReport> {
         let fallback = self.options.fallback_encoding.0;
         let mut reports = Vec::new();
-        if active
-            && let Some(report) = check_document(&mut self.document, fallback, &self.agent_tools)
-        {
+        if active && let Some(report) = check_document(&mut self.document, fallback) {
             if matches!(report, DiskReport::Reloaded(_)) {
                 self.after_active_reload();
             }
             reports.push(report);
         }
         for document in &mut self.background {
-            reports.extend(check_document(document, fallback, &self.agent_tools));
+            reports.extend(check_document(document, fallback));
         }
         reports
     }
@@ -246,7 +249,7 @@ impl Editor {
     /// Checks the active buffer's file (after switching to it).
     pub(super) fn check_active_disk(&mut self) {
         let fallback = self.options.fallback_encoding.0;
-        if let Some(report) = check_document(&mut self.document, fallback, &self.agent_tools) {
+        if let Some(report) = check_document(&mut self.document, fallback) {
             if matches!(report, DiskReport::Reloaded(_)) {
                 self.after_active_reload();
             }
@@ -276,7 +279,7 @@ impl Editor {
     /// Problems first; otherwise what was reloaded.
     fn show_disk_reports(&mut self, reports: &[DiskReport]) {
         let problem = reports.iter().find_map(|report| match report {
-            DiskReport::Reloaded(_) => None,
+            DiskReport::Reloaded(_) | DiskReport::Permissions { .. } => None,
             DiskReport::Conflict(name) => Some(format!(
                 "\"{name}\" changed on disk: :e! loads it, :w! keeps your version"
             )),
@@ -297,7 +300,20 @@ impl Editor {
             })
             .collect();
         match reloaded.as_slice() {
-            [] => {}
+            [] => {
+                let permissions = reports.iter().find_map(|report| match report {
+                    DiskReport::Permissions { name, read_only } => Some((name, *read_only)),
+                    _ => None,
+                });
+                if let Some((name, read_only)) = permissions {
+                    let now = if read_only {
+                        "is now read-only"
+                    } else {
+                        "is writable again"
+                    };
+                    self.set_message(Message::info(format!("\"{name}\" {now}")));
+                }
+            }
             [name] => self.set_message(Message::info(format!(
                 "\"{name}\" reloaded: changed on disk"
             ))),
@@ -337,30 +353,35 @@ enum DiskReport {
     Conflict(String),
     Deleted(String),
     Failed(String),
+    /// Only its permissions changed, and with them whether it may be
+    /// written.
+    Permissions {
+        name: String,
+        read_only: bool,
+    },
 }
 
 /// Reloads `document` if its file changed and it has no unsaved changes;
-/// otherwise notes the problem once. A file whose contents are still what
-/// they were when the agent's save failed has had only its metadata
-/// changed (its permissions fixed): taken as it is, with nothing to say,
-/// so the agent's unsaved edit isn't shown to the user as a conflict.
+/// otherwise notes the problem once. A change to the file's metadata alone
+/// (a `chmod`) isn't a change (see `files::recheck`); it's only news if it
+/// made the file read-only or writable again.
 fn check_document(
     document: &mut Document,
     fallback: &'static crate::core::Encoding,
-    agent: &super::agent::AgentToolState,
 ) -> Option<DiskReport> {
     let name = document.name().into_owned();
+    let was_read_only = document.file_is_read_only();
     let report = match document.disk_state() {
-        DiskState::Unchanged => return None,
+        DiskState::Unchanged => {
+            let read_only = document.file_is_read_only();
+            return (read_only != was_read_only)
+                .then_some(DiskReport::Permissions { name, read_only });
+        }
         DiskState::Changed if !document.is_modified() => match document.reload_in_place(fallback) {
             Ok(Some(_)) => return Some(DiskReport::Reloaded(name)),
             Ok(None) => DiskReport::Deleted(name),
             Err(error) => DiskReport::Failed(error.to_string()),
         },
-        DiskState::Changed if agent.failed_save_unchanged_on_disk(document) => {
-            document.adopt_disk_state();
-            return None;
-        }
         DiskState::Changed => DiskReport::Conflict(name),
         DiskState::Deleted => DiskReport::Deleted(name),
     };
