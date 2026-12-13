@@ -400,8 +400,12 @@ impl App {
     }
 
     fn mouse_down(&mut self, at: Position) {
-        // A click in the hover leaves it be; anywhere else, it goes.
+        // A click in the hover leaves it be (its "split" chip opens it in
+        // a split); anywhere else, it goes.
         if self.over_hover(at) {
+            if self.target_at(at) == Some(Target::HoverOpen) {
+                self.execute("hover_open", Invocation::default());
+            }
             return;
         }
         self.hover_wait = None;

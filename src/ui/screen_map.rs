@@ -73,6 +73,8 @@ pub enum Target {
     Status(StatusElement),
     /// A language server's hover.
     Hover,
+    /// The hover's "split" chip on its border: opens it in a split.
+    HoverOpen,
     /// The settings editor.
     Settings(SettingsPart),
     /// The keybinding editor.
@@ -219,7 +221,7 @@ impl Target {
         const DEFAULT: &str = "default";
         match self {
             Self::MenuBar(Some(_)) | Self::Activity(Some(_)) | Self::Tab { .. } => HAND,
-            Self::Crumb { .. } | Self::Fold { .. } => HAND,
+            Self::Crumb { .. } | Self::Fold { .. } | Self::HoverOpen => HAND,
             Self::MenuBar(None) | Self::Activity(None) | Self::TabBar(_) | Self::Hover => DEFAULT,
             Self::SidebarEdge
             | Self::AgentEdge

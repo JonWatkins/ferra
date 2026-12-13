@@ -173,9 +173,22 @@ impl Editor {
 
     fn show_hover_at(&mut self, markdown: &str, anchor: (u16, u16)) {
         self.show_hover(markdown);
+        let subject = self.mouse_hover.as_ref().map(|m| self.word_text(m.word));
         if let Some(hover) = &mut self.hover {
             hover.anchor = Some(anchor);
+            hover.subject = subject;
         }
+    }
+
+    /// `word`'s text, in the buffer shown.
+    pub(crate) fn word_text(&self, word: Word) -> String {
+        self.document
+            .buffer()
+            .line(word.row)
+            .chars()
+            .skip(word.start)
+            .take(word.end - word.start)
+            .collect()
     }
 
     /// Whether a hover the pointer asked for (`request`) is still wanted:

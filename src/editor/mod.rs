@@ -40,6 +40,7 @@ pub mod explorer;
 pub mod find;
 mod git;
 pub mod git_gui;
+mod hover_view;
 pub use git::GitRow;
 pub mod agent;
 pub mod input_box;

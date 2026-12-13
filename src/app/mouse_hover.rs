@@ -23,7 +23,9 @@ pub struct HoverWait {
 impl App {
     /// Whether `at` is over the hover popup.
     pub(super) fn over_hover(&self, at: Position) -> bool {
-        self.editor.hover().is_some() && self.target_at(at) == Some(crate::ui::Target::Hover)
+        use crate::ui::Target;
+        self.editor.hover().is_some()
+            && matches!(self.target_at(at), Some(Target::Hover | Target::HoverOpen))
     }
 
     /// The char of the active window's text under `at`, and its word, if
