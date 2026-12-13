@@ -60,6 +60,7 @@ mod terminal_panel;
 pub use terminal_panel::Shells;
 pub mod text_field;
 mod transform;
+pub mod tree_filter;
 pub mod windows;
 
 pub use buffers::BufferInfo;

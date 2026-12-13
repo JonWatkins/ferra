@@ -154,7 +154,11 @@ impl App {
         }
         let mut changed = git_due;
         if tree_due || (polling && files_incomplete) {
-            changed |= self.editor.refresh_tree_if_changed();
+            if self.editor.refresh_tree_if_changed() {
+                // The filter's files listed again, if it's open.
+                self.start_background_requests();
+                changed = true;
+            }
             changed |= self.editor.git_notice_new_repos();
         }
         let heard = self.watching.as_ref().and_then(|w| w.heard);

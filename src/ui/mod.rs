@@ -133,6 +133,7 @@ pub fn draw(
     let screen_main = main;
     // Where the Search view's query cursor goes, while it's typed in.
     let mut search_cursor: Option<(u16, u16)> = None;
+    let mut tree_filter_cursor = None;
     // The activity bar takes the screen's left edge, as the sidebar does
     // (below), from the top down to the status line or the command line.
     let activity_bar = editor.options.activity_bar && main.width >= 30;
@@ -235,6 +236,9 @@ pub fn draw(
                         view = view.icons(&editor.languages);
                     }
                     frame.render_widget(view, content);
+                    if editor.tree_filter_typing() {
+                        tree_filter_cursor = SidebarView::filter_cursor(explorer, content);
+                    }
                 }
             }
             // Recorded once drawn, with the lists scrolled as drawn.
@@ -264,7 +268,13 @@ pub fn draw(
                     view.lines.len(),
                 )
             } else {
-                let list = sidebar::list_rows(content);
+                if explorer.filter().is_some() {
+                    map.add(
+                        SidebarView::filter_field(content),
+                        part(SidebarPart::TreeFilter),
+                    );
+                }
+                let list = SidebarView::list(explorer, content);
                 (list, explorer.scroll.get(), explorer.rows().len())
             };
             map.rows(list, first, len, |i| part(SidebarPart::Line(i - first)));
@@ -671,7 +681,7 @@ pub fn draw(
         )),
         (Mode::Command, _) => Some(CommandLineView::cursor_position(editor, command)),
         // The selected row's highlight shows where it is (as in VS Code).
-        (Mode::Sidebar, _) => None,
+        (Mode::Sidebar, _) => tree_filter_cursor,
         (Mode::Find, _) if editor.search_typing() => {
             search_cursor.map(|(x, y)| ratatui::layout::Position::new(x, y))
         }

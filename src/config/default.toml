@@ -465,7 +465,7 @@ language-server = { command = "yaml-language-server", args = ["--stdio"] }
 "ui.sidebar.modified" = "#e0af68"
 "ui.sidebar.empty" = { fg = "#6b7280", modifiers = ["italic"] }
 # The Search view: its files' names, the matching lines, what matched in
-# them, and each file's count.
+# them (and in the file tree's names, filtered), and each file's count.
 "ui.sidebar.search.file" = { fg = "#c0caf5", modifiers = ["bold"] }
 "ui.sidebar.search.line" = "#8c93ad"
 "ui.sidebar.search.match" = { fg = "#ffc777", bg = "#3a3324", modifiers = ["bold"] }
@@ -730,13 +730,15 @@ language-server = { command = "yaml-language-server", args = ["--stdio"] }
 "<Del>" = "tree_trash"
 "y" = "tree_copy_relative_path"
 "Y" = "tree_copy_path"
-"/" = "search_query"
+# / filters the file tree as you type (in the Search view, back to its
+# query); <Esc> clears the filter.
+"/" = "tree_filter"
 "r" = "search_replace_selected"
 "<Tab>" = "sidebar_next_view"
 "<S-Tab>" = "sidebar_prev_view"
 "q" = "sidebar_toggle"
 "<C-A-b>" = "agent_sidebar"
-"<Esc>" = "sidebar_focus"
+"<Esc>" = "sidebar_escape"
 "<Space>e" = "sidebar_focus"
 ":" = "command_mode"
 "<Space>f" = "file_picker"

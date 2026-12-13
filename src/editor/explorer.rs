@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use super::tree_filter::TreeFilter;
 use crate::files::{DirEntry, RACY_WINDOW, list_dir};
 
 /// One row of the tree.
@@ -32,6 +33,9 @@ pub struct TreeRow {
     pub depth: usize,
     /// For a folder: whether it's open.
     pub open: bool,
+    /// While the tree's filtered: where in the name the filter's text is
+    /// (chars).
+    pub matched: Option<(usize, usize)>,
 }
 
 /// What choosing a row does.
@@ -54,6 +58,8 @@ pub struct Explorer {
     stamps: HashMap<PathBuf, DirStamp>,
     rows: Vec<TreeRow>,
     selected: usize,
+    /// Filtering by typing (`editor/tree_filter.rs`), while it's open.
+    pub(super) filter: Option<TreeFilter>,
     /// The first row shown (the view scrolls to keep the selected one in
     /// sight as it draws).
     pub scroll: std::cell::Cell<usize>,
@@ -86,6 +92,54 @@ impl Explorer {
 
     pub fn selected_row(&self) -> Option<&TreeRow> {
         self.rows.get(self.selected)
+    }
+
+    /// The filter, while it's open.
+    pub fn filter(&self) -> Option<&TreeFilter> {
+        self.filter.as_ref()
+    }
+
+    pub(super) fn filter_mut(&mut self) -> Option<&mut TreeFilter> {
+        self.filter.as_mut()
+    }
+
+    /// Whether the rows are the filter's (it has text).
+    pub fn filtering(&self) -> bool {
+        self.filter.as_ref().is_some_and(TreeFilter::active)
+    }
+
+    /// The filter's text changed: its rows, the first that matched selected.
+    pub(super) fn filter_changed(&mut self) {
+        self.rebuild();
+        self.selected = self
+            .rows
+            .iter()
+            .position(|r| r.matched.is_some())
+            .unwrap_or(0);
+        self.scroll.set(0);
+    }
+
+    /// More of the project's files arrived for the filter: its rows again,
+    /// the selection kept (or the first match, if there was none).
+    pub(super) fn filter_listed_more(&mut self) {
+        let had = self.selected_row().is_some();
+        self.rebuild();
+        if !had && self.filtering() {
+            self.filter_changed();
+        }
+    }
+
+    /// The filter gone: the whole tree, the selected path selected (the
+    /// folders down to it opened).
+    pub(super) fn close_filter(&mut self) {
+        let selected = self.selected_row().map(|r| r.path.clone());
+        if self.filter.take().is_none() {
+            return;
+        }
+        self.rebuild();
+        if let Some(path) = selected {
+            self.reveal(&path);
+        }
     }
 
     fn listing(&mut self, dir: &Path) -> Vec<DirEntry> {
@@ -123,6 +177,9 @@ impl Explorer {
         if changed.is_empty() {
             return false;
         }
+        if let Some(filter) = self.filter.as_mut() {
+            filter.mark_stale();
+        }
         for dir in &changed {
             self.listings.remove(dir);
             self.stamps.remove(dir);
@@ -136,10 +193,15 @@ impl Explorer {
     /// selected if it's still there.
     fn rebuild(&mut self) {
         let selected = self.selected_row().map(|r| r.path.clone());
-        let mut rows = Vec::new();
         let root = self.root.clone();
-        self.add_rows(&root, 0, &mut rows);
-        self.rows = rows;
+        self.rows = match self.filter.as_mut().filter(|f| f.active()) {
+            Some(filter) => filter.rows(&root),
+            None => {
+                let mut rows = Vec::new();
+                self.add_rows(&root, 0, &mut rows);
+                rows
+            }
+        };
         if let Some(path) = selected {
             self.select_path(&path);
         }
@@ -155,6 +217,7 @@ impl Explorer {
                 is_dir: entry.is_dir,
                 depth,
                 open,
+                matched: None,
             });
             if open {
                 self.add_rows(&entry.path, depth + 1, rows);
@@ -192,6 +255,33 @@ impl Explorer {
         self.selected = self.rows.len().saturating_sub(1);
     }
 
+    /// Whether `row` (a folder) has rows under it while filtering: one that
+    /// only matched itself doesn't.
+    fn filtered_folder_is_empty(&self, row: &TreeRow) -> bool {
+        let filter = self.filter.as_ref().expect("filtering");
+        !row.open && !filter.closed().contains(&row.path)
+    }
+
+    /// Opens (`open`) or closes a folder while filtering. A folder with
+    /// nothing under it shown is opened in the whole tree instead, the
+    /// filter gone (as choosing it in VS Code's filtered tree does).
+    fn filtered_folder(&mut self, row: &TreeRow, open: bool) {
+        if open && self.filtered_folder_is_empty(row) {
+            self.close_filter();
+            self.open.insert(row.path.clone());
+            self.rebuild();
+            self.select_path(&row.path);
+            return;
+        }
+        let closed = self.filter.as_mut().expect("filtering").closed_mut();
+        if open {
+            closed.remove(&row.path);
+        } else {
+            closed.insert(row.path.clone());
+        }
+        self.rebuild();
+    }
+
     /// Enter / `l`: opens or closes the selected folder, or gives the file
     /// to open.
     pub fn choose(&mut self) -> TreeAction {
@@ -200,6 +290,10 @@ impl Explorer {
         };
         if !row.is_dir {
             return TreeAction::Open(row.path);
+        }
+        if self.filtering() {
+            self.filtered_folder(&row, !row.open);
+            return TreeAction::Toggled;
         }
         if !self.open.remove(&row.path) {
             self.open.insert(row.path);
@@ -226,6 +320,8 @@ impl Explorer {
             {
                 self.selected += 1;
             }
+        } else if self.filtering() {
+            self.filtered_folder(&row, true);
         } else {
             self.open.insert(row.path);
             self.rebuild();
@@ -239,7 +335,9 @@ impl Explorer {
         let Some(row) = self.selected_row().cloned() else {
             return;
         };
-        if row.is_dir && row.open {
+        if row.is_dir && row.open && self.filtering() {
+            self.filtered_folder(&row, false);
+        } else if row.is_dir && row.open {
             self.open.remove(&row.path);
             self.rebuild();
         } else if let Some(parent) = row.path.parent() {
@@ -249,6 +347,17 @@ impl Explorer {
 
     /// Closes every folder.
     pub fn collapse_all(&mut self) {
+        if let Some(filter) = self.filter.as_mut().filter(|f| f.active()) {
+            let folders = self
+                .rows
+                .iter()
+                .filter(|r| r.is_dir)
+                .map(|r| r.path.clone());
+            filter.closed_mut().extend(folders);
+            self.selected = 0;
+            self.rebuild();
+            return;
+        }
         self.open.retain(|p| *p == self.root);
         self.selected = 0;
         self.rebuild();
@@ -260,6 +369,10 @@ impl Explorer {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if !path.starts_with(&self.root) {
             return false;
+        }
+        // Filtered, it's selected if it's shown; no folders open.
+        if self.filtering() {
+            return self.select_path(&path);
         }
         let mut changed = false;
         for ancestor in path.ancestors().skip(1) {
@@ -276,6 +389,9 @@ impl Explorer {
 
     /// Lists the open folders again from disk (`R`, and after file changes).
     pub fn refresh(&mut self) {
+        if let Some(filter) = self.filter.as_mut() {
+            filter.mark_stale();
+        }
         self.listings.clear();
         self.stamps.clear();
         self.open.retain(|p| p.is_dir());
@@ -336,6 +452,7 @@ impl Editor {
             return;
         }
         self.sidebar_open = true;
+        self.tree_filter_stop_typing();
         let path = self.document.path().map(Path::to_path_buf);
         let explorer = self.explorer_mut();
         if let Some(path) = path {
@@ -500,6 +617,7 @@ impl Editor {
             return self.search_click(row);
         }
         self.set_mode(Mode::Sidebar);
+        self.tree_filter_stop_typing();
         if self.git_view_shown() {
             let index = self.git.scroll.get() + row;
             self.git_select_row(index);

@@ -366,7 +366,7 @@ impl Widget for SearchViewWidget<'_> {
 
 /// A field: its text (scrolled to the cursor, shown selected when it is),
 /// or `placeholder` when it's empty and doesn't have the keys.
-fn draw_field(
+pub(super) fn draw_field(
     buf: &mut Buffer,
     rect: Rect,
     field: &crate::editor::text_field::TextField,

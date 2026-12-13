@@ -136,6 +136,7 @@ inherit = { visual = "insert" }
 # A selection has typing's keys too (inherit, above); typing replaces it.
 
 [keys.sidebar]
+"<C-f>" = "tree_filter"
 "<C-n>" = "new_file"
 "<C-b>" = "sidebar_toggle"
 "<C-A-b>" = "agent_sidebar"

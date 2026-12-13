@@ -105,6 +105,8 @@ pub enum SidebarPart {
     SearchReplace,
     SearchReplaceAll,
     SearchToggle(usize),
+    /// The file tree's filter field.
+    TreeFilter,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,7 +249,9 @@ impl Target {
             },
             Self::Sidebar(part) => match part {
                 SidebarPart::Rest => DEFAULT,
-                SidebarPart::SearchField | SidebarPart::SearchReplace => TEXT,
+                SidebarPart::SearchField | SidebarPart::SearchReplace | SidebarPart::TreeFilter => {
+                    TEXT
+                }
                 SidebarPart::Tab(_)
                 | SidebarPart::Line(_)
                 | SidebarPart::SearchReplaceAll

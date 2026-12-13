@@ -156,6 +156,31 @@ impl TextField {
         self.selected = false;
         self.cursor = self.len();
     }
+
+    /// The editing keys a box's field takes as it's typed in (characters,
+    /// `<BS>`, `<Del>`, the arrows, Home and End, `<C-u>`, `<C-w>`,
+    /// `<C-a>`, `<C-e>`). Returns whether `key` was one of them.
+    pub fn edit_key(&mut self, key: &crate::input::KeyPress) -> bool {
+        use crate::input::KeyCode;
+        let ctrl = key.modifiers.ctrl && !key.modifiers.alt;
+        match key.code {
+            KeyCode::Backspace => self.backspace(),
+            KeyCode::Delete => self.delete(),
+            KeyCode::Left => self.left(),
+            KeyCode::Right => self.right(),
+            KeyCode::Home => self.home(),
+            KeyCode::End => self.end(),
+            KeyCode::Char('u') if ctrl => self.delete_to_start(),
+            KeyCode::Char('w') if ctrl => self.delete_word(),
+            KeyCode::Char('a') if ctrl => self.home(),
+            KeyCode::Char('e') if ctrl => self.end(),
+            _ => match key.as_text() {
+                Some(c) => self.push(c),
+                None => return false,
+            },
+        }
+        true
+    }
 }
 
 #[cfg(test)]
