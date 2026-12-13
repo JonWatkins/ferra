@@ -20,6 +20,23 @@ pub fn register(r: &mut CommandRegistry) {
         },
     );
     r.register(
+        "sidebar_escape",
+        "In the sidebar: clear the file tree's filter, or else back to the editor (<Esc>)",
+        |cx| {
+            if cx.editor.tree_filter().is_some() && cx.editor.file_tree_shown() {
+                cx.editor.tree_filter_close();
+            } else {
+                cx.editor.toggle_sidebar_focus();
+            }
+            Ok(())
+        },
+    );
+    r.register(
+        "tree_filter",
+        "Filter the file tree by typing (in the Search view: back to its query) (/)",
+        |cx| cx.editor.tree_filter_open(),
+    );
+    r.register(
         "sidebar_toggle",
         "Open or close the sidebar's file tree",
         |cx| {

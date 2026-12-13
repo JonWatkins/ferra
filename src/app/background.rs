@@ -51,6 +51,10 @@ pub(super) enum Update {
     },
     /// Search `job` ended (finished, cut short, or cancelled).
     SearchDone { job: u64, truncated: bool },
+    /// Some of the project's files, for the file tree's filter.
+    TreeFiles { job: u64, paths: Vec<PathBuf> },
+    /// The file tree filter's listing `job` ended.
+    TreeFilesDone { job: u64, truncated: bool },
 }
 
 /// One plugin updated.
@@ -82,6 +86,8 @@ pub(super) struct Background {
     file_job: Option<(u64, Arc<AtomicBool>)>,
     /// The Search view's search in progress, and the flag that stops it.
     search_job: Option<Arc<AtomicBool>>,
+    /// The file tree filter's listing in progress: the flag that stops it.
+    tree_job: Option<Arc<AtomicBool>>,
 }
 
 impl Default for Background {
@@ -93,6 +99,7 @@ impl Default for Background {
             running: 0,
             file_job: None,
             search_job: None,
+            tree_job: None,
         }
     }
 }
@@ -129,6 +136,26 @@ impl Background {
                 truncated,
                 max_files: options.max_files,
             });
+        });
+    }
+
+    /// Lists the project's files for the file tree's filter on a new
+    /// thread, stopping the listing already running for it (apart from
+    /// the file picker's, so neither stops the other).
+    fn list_tree_files(&mut self, request: FileListRequest) {
+        if let Some(cancel) = self.tree_job.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.tree_job = Some(Arc::clone(&cancel));
+        self.running += 1;
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            let job = request.job;
+            let truncated = files::walk_files(&request.root, &request.options, &cancel, |paths| {
+                let _ = sender.send(Update::TreeFiles { job, paths });
+            });
+            let _ = sender.send(Update::TreeFilesDone { job, truncated });
         });
     }
 
@@ -214,6 +241,9 @@ impl App {
         if let Some(request) = self.editor.take_file_list_request() {
             self.background.list_files(request);
         }
+        if let Some(request) = self.editor.take_tree_filter_request() {
+            self.background.list_tree_files(request);
+        }
         if let Some(request) = self.editor.take_search_request() {
             self.background.project_search(request);
         }
@@ -259,6 +289,11 @@ impl App {
             Update::SearchDone { job, truncated } => {
                 self.background.running -= 1;
                 self.editor.search_done(job, truncated);
+            }
+            Update::TreeFiles { job, paths } => self.editor.tree_filter_found(job, paths),
+            Update::TreeFilesDone { job, truncated } => {
+                self.background.running -= 1;
+                self.editor.tree_filter_done(job, truncated);
             }
             Update::Plugins(done) => {
                 self.background.running -= 1;

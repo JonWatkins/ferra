@@ -1176,7 +1176,11 @@ impl App {
         }
         // Files made or deleted outside ferra (by the agent, a command):
         // the tree shows them.
-        changed |= self.editor.refresh_tree_if_changed();
+        if self.editor.refresh_tree_if_changed() {
+            // The filter's files listed again, if it's open.
+            self.start_background_requests();
+            changed = true;
+        }
         changed
     }
 
@@ -1331,8 +1335,7 @@ impl App {
             Mode::Agent => self.editor.agent_paste(text),
             Mode::Keybindings | Mode::Panel => {}
             Mode::Popup | Mode::Git => {}
-            // Nothing to paste into.
-            Mode::Sidebar => {}
+            Mode::Sidebar => self.editor.tree_filter_paste(text),
         }
     }
 
@@ -1811,6 +1814,10 @@ impl App {
             return;
         }
         if self.editor.mode() == Mode::Keybindings && self.editor.keybindings_field_key(key) {
+            return;
+        }
+        // Typing in the file tree's filter.
+        if self.editor.tree_filter_key(key) {
             return;
         }
         self.editor.note_key_for_completion();

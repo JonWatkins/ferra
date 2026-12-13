@@ -567,6 +567,7 @@ impl App {
     fn sidebar_click(&mut self, part: SidebarPart, clicks: u8) {
         match part {
             SidebarPart::SearchField => self.editor.search_focus_query(),
+            SidebarPart::TreeFilter => self.editor.tree_filter_click(usize::MAX),
             SidebarPart::SearchReplace => self.editor.search_focus_replace(),
             SidebarPart::SearchReplaceAll => {
                 if let Err(error) = self.editor.search_ask_replace_all() {

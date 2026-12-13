@@ -151,10 +151,49 @@ impl<'a> SidebarView<'a> {
         self
     }
 
+    /// The tree's rows: under the title, and the filter's field while it's
+    /// open.
+    pub fn list(explorer: &Explorer, area: Rect) -> Rect {
+        let list = list_area(area);
+        if explorer.filter().is_none() {
+            return list;
+        }
+        list_area(list)
+    }
+
+    /// The filter's field, under the title (while it's open).
+    pub fn filter_field(area: Rect) -> Rect {
+        let list = list_area(area);
+        Rect::new(
+            area.x + 1.min(area.width),
+            list.y,
+            area.width.saturating_sub(2),
+            1.min(list.height),
+        )
+    }
+
+    /// Where the terminal cursor goes while the filter's field has the keys.
+    pub fn filter_cursor(explorer: &Explorer, area: Rect) -> Option<Position> {
+        let field = &explorer.filter()?.query;
+        let rect = Self::filter_field(area);
+        if rect.height == 0 || rect.width < 3 {
+            return None;
+        }
+        let width = rect.width.saturating_sub(2);
+        let scroll = super::find::field_scroll(field, width);
+        let before: String = field
+            .text()
+            .chars()
+            .skip(scroll)
+            .take(field.cursor() - scroll)
+            .collect();
+        Some(Position::new(rect.x + 1 + before.width() as u16, rect.y))
+    }
+
     /// Where the terminal cursor goes while the sidebar has focus: at the
     /// selected row's name.
     pub fn cursor_position(explorer: &Explorer, area: Rect) -> Option<Position> {
-        let list = list_area(area);
+        let list = Self::list(explorer, area);
         let row = explorer.selected().checked_sub(explorer.scroll.get())?;
         let selected = explorer.selected_row()?;
         if row >= list.height as usize {
@@ -196,16 +235,41 @@ impl Widget for SidebarView<'_> {
         let title = truncate_end(&format!(" {name}"), area.width as usize);
         buf.set_string(area.x, area.y, title, theme.get("ui.sidebar.title"));
 
-        let list = list_area(area);
+        if let Some(filter) = self.explorer.filter() {
+            let field = Self::filter_field(area);
+            let typing = self.focused && filter.typing();
+            super::search::draw_field(buf, field, &filter.query, "Filter files", typing, theme);
+            // How many matched (… while the files are still being listed),
+            // after the text if there's room.
+            if filter.active() {
+                let count = filter.matches();
+                let label = match (filter.loading(), filter.truncated()) {
+                    (true, _) => "…".to_string(),
+                    (false, true) => format!("{count}+"),
+                    (false, false) => count.to_string(),
+                };
+                let text = filter.query.text().width() as u16;
+                let x = field.right().saturating_sub(label.width() as u16 + 1);
+                if x > field.x + text + 2 {
+                    buf.set_string(x, field.y, label, theme.get("ui.find.count"));
+                }
+            }
+        }
+        let list = Self::list(self.explorer, area);
         if list.height == 0 {
             return;
         }
         let rows = self.explorer.rows();
         if rows.is_empty() {
+            let empty = match self.explorer.filter() {
+                Some(filter) if filter.active() && filter.loading() => " Listing files…",
+                Some(filter) if filter.active() => " No files match",
+                _ => " (no files)",
+            };
             buf.set_string(
                 list.x,
                 list.y,
-                truncate_end(" (no files)", list.width as usize),
+                truncate_end(empty, list.width as usize),
                 theme.get("ui.sidebar.empty"),
             );
             return;
@@ -289,7 +353,11 @@ impl Widget for SidebarView<'_> {
                 .set_stringn(x, y, &marker, room_for_marker, marker_style)
                 .0;
             if room > 0 {
-                buf.set_stringn(x, y, truncate_end(&row.name, room), room, style);
+                let name = truncate_end(&row.name, room);
+                buf.set_stringn(x, y, &name, room, style);
+                if let Some((start, end)) = row.matched {
+                    highlight_match(buf, (x, y), &row.name, &name, (start, end), theme);
+                }
             }
             // In the last-but-one column (git's letter, then the unsaved
             // mark before it), if the name gets any room.
@@ -306,6 +374,39 @@ impl Widget for SidebarView<'_> {
                 mark_x -= mark.width() as u16 + 1;
                 buf.set_string(mark_x, y, mark, theme.get("ui.sidebar.marker"));
             }
+        }
+    }
+}
+
+/// The filter's text in a row's name (`shown`, the name as it fitted),
+/// highlighted from column `x`: as much of it as was shown.
+fn highlight_match(
+    buf: &mut Buffer,
+    (x, y): (u16, u16),
+    name: &str,
+    shown: &str,
+    (start, end): (usize, usize),
+    theme: &Theme,
+) {
+    let chars: Vec<char> = shown.chars().collect();
+    // A cut name ends in `…`, which isn't the name's.
+    let whole = if shown == name {
+        chars.len()
+    } else {
+        chars.len().saturating_sub(1)
+    };
+    let end = end.min(whole);
+    if start >= end {
+        return;
+    }
+    let before: String = chars[..start].iter().collect();
+    let part: String = chars[start..end].iter().collect();
+    let style = theme.get("ui.sidebar.search.match");
+    // Over what's drawn: the name's colours, the match's on top.
+    let x = x + before.width() as u16;
+    for cx in x..x + part.width() as u16 {
+        if let Some(cell) = buf.cell_mut((cx, y)) {
+            cell.set_style(cell.style().patch(style));
         }
     }
 }

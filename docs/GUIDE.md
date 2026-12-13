@@ -509,6 +509,7 @@ it open. `:explorer` (or `:Explore`) opens and closes it, as does `q` in it.
 | `l`, `→` | Open the folder (or go into an open one), or open the file |
 | `h`, `←` | Close the folder, or go to the folder it's in |
 | `zM` | Close every folder |
+| `/` (`Ctrl+F` with VS Code's keys) | Filter the tree by typing (below) |
 | `R` | List the files again (a saved new file shows up by itself) |
 | `a`, `A` | A new file / folder in the selected folder (asks its name; `a/b.txt` makes the folders on the way); a new file opens |
 | `m` (`F2`) | Rename the selected file or folder (open buffers follow it) |
@@ -524,6 +525,32 @@ Switching buffers reveals the new one's file in the tree (opening the
 folders down to it), focus staying in the editor; `tree-follows-buffer =
 false` turns that off. `sidebar-width` (30 columns, at most half the screen) sets its width; the
 colours are the `ui.sidebar.*` theme scopes.
+
+To find a file in the tree, press `/` (`Ctrl+F` with VS Code's keys) and
+type: a field opens under the title, and the tree shows only the files and
+folders whose names have what you typed in them, with the folders down to
+them, all open. It searches the whole project, not only the folders you've
+opened, and highlights what matched. Lowercase matches either case; a
+capital makes it match case. With a `/` in it, it matches the path from
+the project folder (`ui/vi` finds `src/ui/view.rs`).
+
+```text
+ FERRA
+  view                      2
+ ▾ src
+   ▾ ui
+       view.rs
+ ▾ tests
+     view.rs
+```
+
+`<CR>`, `↓` or `Tab` go from the field to the rows, where the tree's keys
+work on what's shown: `<CR>` opens the file (the filter stays, as in VS
+Code) or closes and opens a folder, and `/` goes back to the field. A
+folder that matched with nothing under it is opened in the whole tree.
+`<Esc>`, in the field or the rows, clears the filter: the whole tree is
+back, with the row you were on still selected. `R` lists the files again
+for the filter too.
 
 ### The menu bar
 
