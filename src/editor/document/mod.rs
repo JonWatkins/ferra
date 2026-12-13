@@ -96,6 +96,12 @@ pub struct Document {
     folds: folds::Folds,
     /// A terminal's scrollback (terminal-normal mode): edits are refused.
     read_only: bool,
+    /// Its file exists but this user may not write it (Neovim's
+    /// `'readonly'`): shown as `[RO]`. Editing still works; the check in
+    /// `Document::save` is what protects the file, this only says so
+    /// sooner. Kept up to date when the file is read, reloaded, saved or
+    /// moved, and on every disk check.
+    file_read_only: bool,
     /// An edit was refused since last asked (`take_refused_edit`).
     refused_edit: bool,
 }
@@ -156,6 +162,13 @@ impl Document {
     /// Whether its text can't be changed (a terminal's scrollback).
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Whether its file is one this user may not write (permissions or a
+    /// read-only mount), as last looked: `[RO]`. Unlike
+    /// [`Document::is_read_only`], the text can still be edited.
+    pub fn file_is_read_only(&self) -> bool {
+        self.file_read_only
     }
 
     /// Whether an edit was refused (the text being read-only) since last

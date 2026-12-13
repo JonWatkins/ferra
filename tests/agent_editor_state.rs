@@ -99,3 +99,30 @@ fn editor_state_says_what_this_and_here_are() {
         "{context}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn editor_state_says_a_file_is_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    // Root may write anything, as in Neovim.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (ro, rw) = (dir.path().join("ro.txt"), dir.path().join("rw.txt"));
+    fs::write(&ro, "one\n").unwrap();
+    fs::write(&rw, "two\n").unwrap();
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o444)).unwrap();
+    let mut app = app();
+    app.open(&ro);
+    let state = app.editor().agent_editor_state();
+    assert!(
+        state.contains("column 1, read-only: its permissions don't let it be saved"),
+        "{state}"
+    );
+    app.open(&rw);
+    let state = app.editor().agent_editor_state();
+    assert!(!state.contains("column 1, read-only"), "{state}");
+    assert!(state.contains("ro.txt (read-only)"), "{state}");
+    assert!(!state.contains("rw.txt (read-only)"), "{state}");
+}

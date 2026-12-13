@@ -577,6 +577,17 @@ impl Editor {
             .collect()
     }
 
+    /// The open files this user may not write (marked in the tree, as in
+    /// the status line: kept up to date by the buffers' disk checks, so
+    /// only open files are known).
+    pub fn read_only_paths(&self) -> Vec<&Path> {
+        std::iter::once(&self.document)
+            .chain(&self.background)
+            .filter(|doc| doc.file_is_read_only())
+            .filter_map(|doc| doc.path())
+            .collect()
+    }
+
     /// After a save: lists the saved file's folder again, so a new file
     /// shows up.
     pub(super) fn sidebar_saw_save(&mut self, path: &Path) {

@@ -1131,7 +1131,11 @@ Splitting or closing a window evens out its neighbours again, as Vim does.
 
 A trailing `!` overrides safety checks: unsaved changes, a file that changed
 on disk since it was read, writing over an existing file, or writing a file
-whose permissions make it read-only (`:w` refuses one, as Neovim does). Saves are
+whose permissions make it read-only (`:w` refuses one, as Neovim does). Such a
+file shows `[RO]` from when it's opened (a lock with Nerd Font icons) after its
+name in the status line, on its tab and in the file tree, and the open message
+says `[readonly]`; you can still edit it, and `:w!` still writes it. Changing
+its permissions while it's open updates the mark at the next check. Saves are
 atomic and keep line endings (LF/CRLF), a missing final newline, file
 permissions and symlinks. Hard-linked files, files owned by someone else,
 and files in read-only directories are saved in place, so every name still

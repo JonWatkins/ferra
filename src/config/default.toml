@@ -236,7 +236,8 @@ code-action-sign = false
 watch-files = true
 
 # What the active window's status line shows, left, center and right.
-# Elements: mode, file-name, file-base-name, modified, position,
+# Elements: mode, file-name, file-base-name, modified ([+] for unsaved
+# changes, [RO] for a file you may not write), position,
 # position-percentage, total-lines, file-type, file-encoding (only when not
 # plain UTF-8), file-line-ending, indent ("2 spaces", "tabs"), diagnostics
 # (language server errors and warnings: E2 W1), lsp-progress (what a

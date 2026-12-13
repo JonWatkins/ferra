@@ -28,6 +28,8 @@ pub struct BufferInfo {
     pub id: DocumentId,
     pub name: String,
     pub modified: bool,
+    /// Its file is one this user may not write (`[RO]`).
+    pub read_only: bool,
     pub active: bool,
 }
 
@@ -40,6 +42,7 @@ impl Editor {
                 id: doc.id(),
                 name: doc.name().into_owned(),
                 modified: doc.is_modified(),
+                read_only: doc.file_is_read_only(),
                 active: doc.id() == self.document.id(),
             })
             .collect();

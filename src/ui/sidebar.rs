@@ -9,7 +9,11 @@
 //! ```
 //!
 //! The selected row is highlighted while the sidebar has focus; the current
-//! file's row is marked always, and unsaved files have a `●`. A file with
+//! file's row is marked always, and unsaved files have a `●`. An open file
+//! you may not write has `[RO]` (a lock with Nerd Font icons) before that:
+//! only open files, whose buffers keep the flag up to date (a folder's
+//! listing is kept until the folder changes, which a `chmod` doesn't do).
+//! A file with
 //! errors or warnings (open or not, as a language server reported them) has
 //! its name in `ui.sidebar.diagnostic.error` or `.warning`, over git's
 //! colour, and so does each folder above it: the worst inside. Infos and
@@ -48,6 +52,8 @@ pub struct SidebarView<'a> {
     focused: bool,
     current: Option<PathBuf>,
     modified: Vec<PathBuf>,
+    /// Open files this user may not write.
+    read_only: Vec<PathBuf>,
     /// Git's letters for changed files, and `•` for folders with changes.
     git: HashMap<PathBuf, char>,
     /// Files' worst errors and warnings, and their folders' worst inside.
@@ -82,6 +88,7 @@ impl<'a> SidebarView<'a> {
             focused: false,
             current: None,
             modified: Vec::new(),
+            read_only: Vec::new(),
             git: HashMap::new(),
             diagnostics: HashMap::new(),
             icons: None,
@@ -135,6 +142,12 @@ impl<'a> SidebarView<'a> {
     /// Files with unsaved changes.
     pub fn modified<'p>(mut self, paths: impl IntoIterator<Item = &'p Path>) -> Self {
         self.modified = paths.into_iter().map(canonical).collect();
+        self
+    }
+
+    /// Open files this user may not write (`Editor::read_only_paths`).
+    pub fn read_only<'p>(mut self, paths: impl IntoIterator<Item = &'p Path>) -> Self {
+        self.read_only = paths.into_iter().map(canonical).collect();
         self
     }
 
@@ -210,6 +223,14 @@ impl Widget for SidebarView<'_> {
             let line = Rect::new(list.x, y, list.width, 1);
             let is_current = self.current.as_deref() == Some(row.path.as_path());
             let modified = !row.is_dir && self.modified.contains(&row.path);
+            // Codicon `lock`.
+            let read_only = (!row.is_dir && self.read_only.contains(&row.path)).then_some(
+                if self.icons.is_some() {
+                    "\u{ea75}"
+                } else {
+                    "[RO]"
+                },
+            );
 
             let mut style = if row.is_dir {
                 theme.get("ui.sidebar.folder")
@@ -253,10 +274,13 @@ impl Widget for SidebarView<'_> {
                 (None, false, _) => ("  ".into(), theme.get("ui.sidebar.marker")),
             };
             // Room for the name, keeping two columns each for the unsaved
-            // mark and git's letter.
+            // mark and git's letter, and the read-only mark's width and a
+            // space either side if that leaves the name any.
             let letter = git.filter(|_| !row.is_dir);
             let reserved = 2 * (usize::from(modified) + usize::from(letter.is_some()));
             let room = width.saturating_sub(name_column(row.depth) + reserved);
+            let read_only = read_only.filter(|mark| room > mark.width() + 2);
+            let room = room - read_only.map_or(0, |mark| mark.width() + 2);
             let x = buf
                 .set_stringn(list.x, y, &indent, width, theme.get("ui.sidebar.marker"))
                 .0;
@@ -277,6 +301,10 @@ impl Widget for SidebarView<'_> {
             if modified && room > 0 {
                 mark_x -= 2;
                 buf.set_string(mark_x, y, "●", theme.get("ui.sidebar.modified"));
+            }
+            if let Some(mark) = read_only.filter(|_| room > 0) {
+                mark_x -= mark.width() as u16 + 1;
+                buf.set_string(mark_x, y, mark, theme.get("ui.sidebar.marker"));
             }
         }
     }
@@ -693,6 +721,34 @@ mod tests {
 
         let position = SidebarView::cursor_position(&tree, Rect::new(0, 0, 20, 4));
         assert_eq!(position, Some(Position::new(5, 2)), "at the name");
+    }
+
+    #[test]
+    fn marks_read_only_files_before_the_unsaved_mark() {
+        let dir = project();
+        let root = dir.path().join("demo");
+        let mut tree = Explorer::new(&root);
+        tree.reveal(&root.join("src/main.rs"));
+        let theme = crate::config::Config::default().theme;
+        let main = root.join("src/main.rs");
+        let view = SidebarView::new(&tree, &theme).read_only([main.as_path()]);
+        let (rows, _) = render(view, 20, 4);
+        assert_eq!(rows[2], "     main.rs   [RO] ");
+        let view = SidebarView::new(&tree, &theme)
+            .read_only([main.as_path()])
+            .modified([main.as_path()]);
+        let (rows, _) = render(view, 20, 4);
+        assert_eq!(rows[2], "     main.rs [RO] ● ");
+        // Too narrow for the name and the mark: the name wins.
+        let view = SidebarView::new(&tree, &theme).read_only([main.as_path()]);
+        let (rows, _) = render(view, 10, 4);
+        assert_eq!(rows[2], "     main…");
+        let (rows, _) = render(
+            SidebarView::new(&tree, &theme).read_only([main.as_path()]),
+            13,
+            4,
+        );
+        assert_eq!(rows[2], "     m… [RO] ");
     }
 
     #[test]

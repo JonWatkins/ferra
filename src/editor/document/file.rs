@@ -10,6 +10,13 @@
 //!     a file that `files::recheck` finds changed since, an existing file
 //!     the document never read, or a file whose permissions make it
 //!     read-only (`files::is_read_only`), unless forced with `!`.
+//! - **Read-only files:** a file this user can't write is flagged when it's
+//!   read, reloaded, saved or moved (`Document::file_is_read_only`, `[RO]`
+//!   in the status line, tab and tree), and looked at again by every
+//!   `disk_state` (a `chmod` doesn't always move the change time: it may
+//!   land in the same clock tick as the last write). Editing still works:
+//!   the save check above is what protects the file, the flag only says so
+//!   sooner.
 //! - Noticing external changes: `Document::disk_state` rechecks the file
 //!   against the stamp it last read or wrote (`Changed`, `Deleted`).
 //!   `Editor::check_disk_changes` runs on `FocusGained` (the app turns on
@@ -45,6 +52,8 @@ pub struct OpenInfo {
     pub path: PathBuf,
     /// The file didn't exist; it will be created on save.
     pub new_file: bool,
+    /// This user may not write it (`[readonly]`, as Neovim says).
+    pub read_only: bool,
     pub lines: usize,
     pub bytes: usize,
     pub format: TextFormat,
@@ -92,6 +101,7 @@ impl Document {
             let info = OpenInfo {
                 path,
                 new_file: true,
+                read_only: false,
                 lines: 0,
                 bytes: 0,
                 format: TextFormat::default(),
@@ -109,11 +119,13 @@ impl Document {
             saved_encoding: format.encoding,
             saved_line_ending: format.line_ending,
             disk_stamp: contents.stamp,
+            file_read_only: files::is_read_only(&path),
             ..Document::default()
         };
         let info = OpenInfo {
             path,
             new_file: false,
+            read_only: document.file_read_only,
             lines: line_count(contents.bytes.is_empty(), &document),
             bytes: contents.bytes.len(),
             format,
@@ -127,6 +139,7 @@ impl Document {
 
     /// Its file was moved to `path` (renamed in the file tree).
     pub(in crate::editor) fn moved_to(&mut self, path: PathBuf) {
+        self.file_read_only = files::is_read_only(&path);
         self.path = Some(path);
     }
 
@@ -140,6 +153,10 @@ impl Document {
         let Some(path) = self.path.clone() else {
             return DiskState::Unchanged;
         };
+        // Looked at every time, not only when the stamp changed: a `chmod`
+        // in the same clock tick as the last write leaves the change time
+        // as it was (Linux's is coarse).
+        self.file_read_only = files::is_read_only(&path);
         let now = match self.disk_stamp {
             Some(known) => match files::recheck(&path, &known) {
                 files::Recheck::Same(fresher) => {
@@ -183,6 +200,7 @@ impl Document {
         if let Some(path) = &self.path {
             self.disk_stamp = files::stamp(path);
             self.disk_acknowledged = None;
+            self.file_read_only = files::is_read_only(path);
         }
     }
 
@@ -225,6 +243,7 @@ impl Document {
         self.saved_revision = self.history.revision();
         self.disk_stamp = contents.stamp;
         self.disk_acknowledged = None;
+        self.file_read_only = files::is_read_only(&path);
         self.format = format;
         self.saved_encoding = format.encoding;
         self.saved_line_ending = format.line_ending;
@@ -232,6 +251,7 @@ impl Document {
         self.set_cursor(cursor);
         Ok(Some(OpenInfo {
             new_file: false,
+            read_only: self.file_read_only,
             lines: line_count(contents.bytes.is_empty(), self),
             bytes: contents.bytes.len(),
             format,
@@ -328,6 +348,7 @@ impl Document {
             self.saved_line_ending = self.format.line_ending;
             self.disk_stamp = stamp;
             self.disk_acknowledged = None;
+            self.file_read_only = files::is_read_only(&path);
             self.saves += 1;
         }
         Ok(SaveInfo {
@@ -490,6 +511,81 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "xone\n");
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o444, "still read-only");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_file_is_flagged_when_opened_and_still_edits() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let fx = Fixture::new();
+        let path = fx.file("ro.txt", "one\n");
+        let (doc, _) = Document::open(&path).unwrap();
+        assert!(!doc.file_is_read_only());
+        assert!(
+            !Document::open(&fx.path("new.txt"))
+                .unwrap()
+                .0
+                .file_is_read_only()
+        );
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        let (mut doc, _) = Document::open(&path).unwrap();
+        assert!(doc.file_is_read_only());
+        assert!(!doc.is_read_only(), "its text isn't");
+        doc.insert_str("x");
+        assert_eq!(doc.buffer().text(), "xone");
+        doc.save(None, true).unwrap();
+        assert!(
+            doc.file_is_read_only(),
+            "a forced save keeps the permissions"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permissions_changed_while_open_are_noticed_by_the_disk_check() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let fx = Fixture::new();
+        let path = fx.file("ro.txt", "one\n");
+        let (mut doc, _) = Document::open(&path).unwrap();
+        let mode = |m| fs::set_permissions(&path, fs::Permissions::from_mode(m)).unwrap();
+
+        // Whether the stamp shows it depends on the clock tick (Linux's
+        // change time is coarse): the flag mustn't.
+        mode(0o444);
+        doc.disk_state();
+        assert!(doc.file_is_read_only());
+        doc.reload_in_place(DEFAULT_FALLBACK).unwrap();
+        assert!(doc.file_is_read_only());
+        assert_eq!(doc.disk_state(), DiskState::Unchanged);
+
+        // With unsaved changes too, and after the change was reported.
+        doc.insert_str("x");
+        doc.acknowledge_disk_state();
+        mode(0o644);
+        doc.disk_state();
+        assert!(!doc.file_is_read_only());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_as_a_read_only_file_flags_it() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let fx = Fixture::new();
+        let ro = fx.file("ro.txt", "old\n");
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o444)).unwrap();
+        let mut doc = Document::with_text("new\n");
+        doc.save(Some(&ro), true).unwrap();
+        assert!(doc.file_is_read_only());
     }
 
     #[test]
